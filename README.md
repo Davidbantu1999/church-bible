@@ -14,6 +14,14 @@ A fast English–Telugu Bible projection app for church use.
 - Responsive desktop, tablet, and mobile layouts
 - Installable browser app manifest; no build step or external runtime dependency
 
+## Public deployment
+
+The app is static and is published by GitHub Pages from the repository root. The current public site is:
+
+https://davidbantu1999.github.io/church-bible/
+
+No build step is required. `index.html`, `app.js`, `styles.css`, fonts, icons, and the chunked Bible data in `data/` are served directly.
+
 ## Run locally
 
 ```bash
