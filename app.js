@@ -426,7 +426,7 @@ function renderHome() {
       </div>
       <div class="book-grid">${cards}</div>
     </section>
-    <p class="footer-note">English text: King James Version (public domain). Telugu text: Free Bibles India, CC BY-SA 4.0 — Original work available at http://www.freebiblesindia.in. <a href="https://app.devin.ai/sessions/b6e9ba4ebc744537a47951d02ff63abe">Request changes</a></p>
+    <p class="footer-note">English text: King James Version (public domain). Telugu text: <a href="http://www.freebiblesindia.in" target="_blank" rel="noopener">Free Bibles India</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. <a href="https://app.devin.ai/sessions/b6e9ba4ebc744537a47951d02ff63abe">Request changes</a></p>
     ${shortcutModalHtml()}`);
 }
 async function renderBook(bookId) {
