@@ -789,3 +789,175 @@ mark { background: #dcdcdc; }
 @media (min-width: 921px) and (max-width: 1120px) {
   .operator-layout { grid-template-columns: minmax(0, 1fr) minmax(255px, 300px); }
 }
+
+/* Consistent controls and cards */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 48px !important;
+  border: 2px solid #303030 !important;
+  border-radius: 12px !important;
+  padding: 0 42px 0 13px !important;
+  color: #000 !important;
+  background-color: #fff !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23303030' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 13px center !important;
+  background-size: 16px !important;
+  font-weight: 850 !important;
+  box-shadow: 0 3px 10px rgba(0,0,0,.06) !important;
+  cursor: pointer;
+}
+select:hover { border-color: #000 !important; box-shadow: 0 5px 15px rgba(0,0,0,.09) !important; }
+select:focus { outline: none !important; border-color: #000 !important; box-shadow: 0 0 0 4px rgba(0,0,0,.11) !important; }
+input[type="date"], input[type="time"], textarea {
+  min-height: 48px;
+  border: 2px solid #303030 !important;
+  border-radius: 12px !important;
+  padding: 10px 12px !important;
+  color: #000 !important;
+  background: #fff !important;
+  font-weight: 780;
+  box-shadow: 0 3px 10px rgba(0,0,0,.055);
+}
+textarea { line-height: 1.5; resize: vertical; }
+input[type="date"]:focus, input[type="time"]:focus, textarea:focus {
+  outline: none; border-color: #000 !important; box-shadow: 0 0 0 4px rgba(0,0,0,.11) !important;
+}
+.shortcut-modal input:not([type="date"]):not([type="time"]) {
+  min-height: 48px; border: 2px solid #303030; border-radius: 12px; padding: 10px 12px;
+}
+.optional-label { color: #666; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.section-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Uniform operator cards */
+.shortcut-grid { grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); }
+.shortcut-card { height: 86px; align-items: stretch; }
+.shortcut-main { min-width: 0; align-content: center; }
+.shortcut-main strong, .shortcut-main span {
+  overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical;
+}
+.shortcut-main strong { -webkit-line-clamp: 1; }
+.shortcut-main span { -webkit-line-clamp: 2; }
+.shortcut-actions { width: 69px; }
+.recent-card { height: 66px; align-content: center; }
+.recent-card strong, .recent-card span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.book-card { height: 88px; overflow: hidden; align-items: center; }
+.book-names { min-width: 0; }
+.book-names strong, .book-names span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.book-meta { font-size: .74rem; }
+
+/* Prayer notes */
+.notes-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); gap: 10px;
+}
+.note-card {
+  min-height: 218px; padding: 12px; border: 1px solid #e0e0e0; border-radius: 14px; background: #fff;
+  box-shadow: 0 3px 11px rgba(0,0,0,.055); display: flex; flex-direction: column; gap: 9px;
+}
+.note-card:hover { border-color: #111; box-shadow: 0 8px 20px rgba(0,0,0,.09); }
+.note-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.note-mark {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 3px 7px;
+  border-radius: 8px; background: #f2f2f2; color: #111; font-size: .75rem; font-weight: 900; cursor: pointer;
+}
+.note-mark input { width: 17px; height: 17px; accent-color: #111; cursor: pointer; }
+.note-show-button {
+  min-height: 31px; border: 0; border-radius: 8px; padding: 0 10px;
+  background: #303030; color: #fff; cursor: pointer; font-weight: 900;
+}
+.note-card h3 { margin: 0; color: #000; font-size: 1.02rem; line-height: 1.25; }
+.note-card p {
+  margin: 0; color: #242424; line-height: 1.45; font-size: .88rem; flex: 1;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.note-schedule { display: flex; flex-wrap: wrap; gap: 6px; }
+.note-schedule span {
+  display: inline-flex; align-items: center; min-height: 27px; padding: 3px 8px; border-radius: 999px;
+  background: #303030; color: #fff; font-size: .7rem; font-weight: 900; letter-spacing: .02em;
+}
+.note-address { color: #555; font-size: .78rem; line-height: 1.35; }
+.note-actions { display: flex; gap: 6px; padding-top: 8px; border-top: 1px solid #e9e9e9; }
+.note-actions button {
+  flex: 1; min-height: 32px; border: 1px solid #d8d8d8; border-radius: 8px;
+  background: #fff; color: #111; cursor: pointer; font-weight: 850;
+}
+.note-actions button:hover, .note-show-button:hover { border-color: #111; filter: brightness(.96); }
+.note-modal textarea { min-height: 110px; }
+.note-preview-text { font-family: var(--ui-font); }
+
+/* Book browsing by verse numbers */
+.book-browser-panel {
+  padding: 16px; border: 1px solid #e0e0e0; border-radius: 18px; background: #fff; box-shadow: var(--soft-shadow);
+}
+.book-browser-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding-bottom: 13px; margin-bottom: 13px; border-bottom: 1px solid #e8e8e8;
+}
+.book-browser-head h1 { margin: 0; font-size: clamp(1.75rem, 4vw, 3rem); letter-spacing: -.04em; }
+.book-browser-head p { margin: 3px 0 0; color: #555; font-size: 1.05rem; }
+.show-all-button { min-width: 112px; border-radius: 12px; }
+.book-browser-grid { display: grid; gap: 15px; }
+.book-chapter-picker, .book-verse-picker {
+  padding: 12px; border: 1px solid #e5e5e5; border-radius: 14px; background: #fafafa;
+}
+.number-tile, a.number-tile {
+  display: grid; place-items: center; text-decoration: none; text-align: center;
+  min-width: 0; font-variant-numeric: tabular-nums;
+}
+.book-chapter-numbers { grid-template-columns: repeat(auto-fill, minmax(43px, 1fr)); }
+.book-verse-numbers { grid-template-columns: repeat(auto-fill, minmax(43px, 1fr)); max-height: 265px; }
+a.number-tile:hover { color: #111; }
+a.number-tile.active { color: #fff; }
+.book-picker-help { margin: 10px 0 0; color: #666; font-size: .82rem; line-height: 1.4; }
+
+/* Projected prayer notes */
+.projection-notes-screen { align-items: center; }
+.projection-notes-content {
+  width: min(1450px, 100%); max-height: calc(100vh - 60px); overflow: auto; scrollbar-width: none;
+  display: grid; gap: clamp(16px, 3vh, 30px); align-content: center;
+}
+.projection-notes-content::-webkit-scrollbar { display: none; }
+.projection-note-card {
+  padding: clamp(24px, 4vw, 54px); border: 3px solid #111; border-radius: clamp(18px, 3vw, 34px);
+  background: #fff; color: #000; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.08);
+  display: grid; gap: clamp(12px, 2.2vh, 24px); justify-items: center;
+}
+.projection-note-card + .projection-note-card { margin-top: 4px; }
+.projection-note-card h2 {
+  margin: 0; font-size: calc(clamp(2rem, 5vw, 5.2rem) * var(--reader-scale, 1));
+  line-height: 1.1; letter-spacing: -.035em;
+}
+.projection-note-card p {
+  margin: 0; white-space: pre-line; overflow-wrap: anywhere; font-weight: 750;
+  font-size: calc(clamp(1.45rem, 3.8vw, 3.8rem) * var(--reader-scale, 1)); line-height: 1.35;
+}
+.projection-note-card .note-schedule { justify-content: center; gap: 10px; }
+.projection-note-card .note-schedule span {
+  min-height: 0; padding: .32em .65em; border-radius: 999px; background: #303030; color: #fff;
+  font-size: calc(clamp(1rem, 2.1vw, 2rem) * var(--reader-scale, 1)); line-height: 1.2;
+}
+.projection-note-address {
+  color: #222; font-weight: 800;
+  font-size: calc(clamp(1.05rem, 2.4vw, 2.4rem) * var(--reader-scale, 1));
+}
+.notes-2 .projection-note-card h2 { font-size: calc(clamp(1.7rem, 4vw, 4rem) * var(--reader-scale, 1)); }
+.notes-2 .projection-note-card p { font-size: calc(clamp(1.2rem, 3vw, 3rem) * var(--reader-scale, 1)); }
+.notes-3 .projection-note-card { padding-block: clamp(16px, 2.5vh, 30px); }
+.notes-3 .projection-note-card h2 { font-size: calc(clamp(1.35rem, 3.2vw, 3rem) * var(--reader-scale, 1)); }
+.notes-3 .projection-note-card p { font-size: calc(clamp(1rem, 2.35vw, 2.2rem) * var(--reader-scale, 1)); }
+
+@media (max-width: 700px) {
+  select { min-height: 46px !important; border-radius: 11px !important; }
+  .section-head.slim { align-items: flex-start; }
+  .section-actions { width: 100%; }
+  .section-actions .button, .section-actions .pill-control { flex: 1; justify-content: center; }
+  .notes-grid, .shortcut-grid, .recent-grid { grid-template-columns: 1fr; }
+  .note-card { min-height: 0; }
+  .book-browser-panel { padding: 11px; border-radius: 15px; }
+  .book-browser-head { align-items: stretch; flex-direction: column; }
+  .show-all-button { width: 100%; }
+  .book-chapter-picker, .book-verse-picker { padding: 9px; }
+  .book-chapter-numbers, .book-verse-numbers { grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 5px; }
+  .projection-note-card { border-width: 2px; padding: 20px 14px; }
+}

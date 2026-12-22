@@ -10,7 +10,8 @@ A fast English–Telugu Bible projection app for church use.
 - Shared display state across devices using a secure WebSocket MQTT broker, with same-browser local fallback
 - White projection background with black English and Telugu text
 - Mark multiple verses and show them together
-- Guided add, edit, and delete shortcut verses using Bible book/chapter/verse pickers
+- Guided add, edit, and delete shortcut verses using Bible book/chapter/verse pickers, synchronized across devices
+- Prayer notes with names, date, time, optional address, marking, editing, deletion, and projection on screen 2
 - Recent verses for quick reuse
 - Full Bible book/chapter navigation and keyword/reference search
 - Responsive desktop, tablet, and mobile layouts
@@ -38,7 +39,8 @@ Open `http://localhost:4173`.
 2. Move the new window to the projector or second monitor and press **Full** in that window.
 3. Choose a book, chapter, and verse number. The second screen updates automatically; clicking verses, shortcuts, or recent items does not reopen the window.
 4. Use **Prev** and **Next** beside the live preview to move through verses on the second screen.
-5. To display on another device, copy the display link from the hamburger menu and open it there. Devices share the same display state when online.
+5. To display on another device, copy the display link from the hamburger menu and open it there. Devices share the same display state, shortcuts, and prayer notes when online.
+6. Use **Show all** on a book page to read a full chapter, or tap a verse number to project it directly.
 
 Browsers do not allow a web page to force a window onto a particular monitor or enter fullscreen without a user action. The app requests second-screen placement where the browser supports it; positioning and fullscreening once is a one-time setup step.
 

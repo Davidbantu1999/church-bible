@@ -12,7 +12,11 @@ const state = {
   selectedRefs: new Map(),
   shortcutModal: null,
   shortcuts: loadStored('bible-shortcuts', []),
+  noteModal: null,
+  notes: loadStored('bible-notes', []),
+  selectedNotes: new Set(),
   recents: loadStored('bible-recent-verses', []),
+  bookBrowse: loadStored('bible-book-browse', {}),
   displayWindow: null,
   displayChannel: null,
   menuOpen: false,
@@ -20,7 +24,8 @@ const state = {
   currentRefs: loadStored('bible-current-refs', []),
   sharedClient: null,
   sharedStatus: 'offline',
-  sharedPending: null,
+  sharedPending: {},
+  receivedSharedLibraries: { shortcuts: false, notes: false },
   sharedClientId: `bible-${Math.random().toString(36).slice(2, 10)}`,
 };
 
@@ -39,14 +44,6 @@ function makeId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const popularVerses = [
-  { book: 43, chapter: 3, verse: 16, label: 'John 3:16', note: 'God so loved the world' },
-  { book: 19, chapter: 23, verse: 1, label: 'Psalm 23:1', note: 'The Lord is my shepherd' },
-  { book: 50, chapter: 4, verse: 13, label: 'Philippians 4:13', note: 'Strength in Christ' },
-  { book: 24, chapter: 29, verse: 11, label: 'Jeremiah 29:11', note: 'Hope and a future' },
-  { book: 20, chapter: 3, verse: 5, label: 'Proverbs 3:5', note: 'Trust in the Lord' },
-  { book: 45, chapter: 8, verse: 28, label: 'Romans 8:28', note: 'All things work together' },
-];
 
 const teluguUi = {
   back: 'వెనుకకు', chapter: 'అధ్యాయము', chapters: 'అధ్యాయములు', verses: 'వచనములు',
@@ -111,7 +108,11 @@ function readDisplayState() {
   return loadStored('bible-display-state', { items: [], updatedAt: 0 });
 }
 
-const SHARED_DISPLAY_TOPIC = 'church-bible/davidbantu1999/projection/7f3a9c2e/v1';
+const SHARED_NAMESPACE = (new URLSearchParams(location.search).get('sync') || '7f3a9c2e').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 40) || '7f3a9c2e';
+const SHARED_TOPIC_ROOT = `church-bible/davidbantu1999/projection/${SHARED_NAMESPACE}/v1`;
+const SHARED_DISPLAY_TOPIC = SHARED_TOPIC_ROOT;
+const SHARED_SHORTCUTS_TOPIC = `${SHARED_TOPIC_ROOT}/shortcuts`;
+const SHARED_NOTES_TOPIC = `${SHARED_TOPIC_ROOT}/notes`;
 const SHARED_DISPLAY_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
 
 function sharedStatusLabel() {
@@ -131,14 +132,62 @@ function receiveSharedDisplay(message) {
   if (parseHash().name === 'display') renderDisplayPayload(message);
   else if (parseHash().name === 'home') refreshPreviewPanel();
 }
-function publishSharedDisplay(message) {
+function publishSharedMessage(topic, message, pendingKey) {
   if (!window.mqtt) return;
   if (!state.sharedClient) connectSharedDisplay();
   if (state.sharedClient?.connected) {
-    state.sharedClient.publish(SHARED_DISPLAY_TOPIC, JSON.stringify(message), { qos: 1, retain: true });
+    state.sharedClient.publish(topic, JSON.stringify(message), { qos: 1, retain: true });
   } else {
-    state.sharedPending = message;
+    state.sharedPending[pendingKey] = { topic, message };
   }
+}
+function publishSharedDisplay(message) {
+  publishSharedMessage(SHARED_DISPLAY_TOPIC, message, 'display');
+}
+function libraryUpdatedAt(key) {
+  return Number(localStorage.getItem(`${key}-updated-at`) || 0);
+}
+function saveShortcutsLocal(items, updatedAt = Date.now()) {
+  state.shortcuts = items;
+  saveStored('bible-shortcuts', items);
+  localStorage.setItem('bible-shortcuts-updated-at', String(updatedAt));
+}
+function publishShortcuts() {
+  publishSharedMessage(SHARED_SHORTCUTS_TOPIC, {
+    items: state.shortcuts,
+    updatedAt: libraryUpdatedAt('bible-shortcuts'),
+    sourceId: state.sharedClientId,
+  }, 'shortcuts');
+}
+function saveNotesLocal(items, updatedAt = Date.now()) {
+  state.notes = items;
+  saveStored('bible-notes', items);
+  localStorage.setItem('bible-notes-updated-at', String(updatedAt));
+}
+function publishNotes() {
+  publishSharedMessage(SHARED_NOTES_TOPIC, {
+    items: state.notes,
+    updatedAt: libraryUpdatedAt('bible-notes'),
+    sourceId: state.sharedClientId,
+  }, 'notes');
+}
+function receiveSharedLibrary(kind, message) {
+  if (!message || !Array.isArray(message.items)) return;
+  const isShortcuts = kind === 'shortcuts';
+  const storageKey = isShortcuts ? 'bible-shortcuts' : 'bible-notes';
+  state.receivedSharedLibraries[kind] = true;
+  if (message.sourceId === state.sharedClientId) return;
+  if (Number(message.updatedAt || 0) < libraryUpdatedAt(storageKey)) return;
+  if (isShortcuts) saveShortcutsLocal(message.items, Number(message.updatedAt || Date.now()));
+  else saveNotesLocal(message.items, Number(message.updatedAt || Date.now()));
+  if (parseHash().name === 'home' && !state.shortcutModal && !state.noteModal) renderHome();
+}
+function seedSharedLibraries() {
+  setTimeout(() => {
+    if (!state.sharedClient?.connected) return;
+    if (!state.receivedSharedLibraries.shortcuts) publishShortcuts();
+    if (!state.receivedSharedLibraries.notes) publishNotes();
+  }, 5000);
 }
 function connectSharedDisplay() {
   if (!window.mqtt || state.sharedClient) return;
@@ -155,15 +204,21 @@ function connectSharedDisplay() {
     client.on('connect', () => {
       state.sharedStatus = 'online';
       updateSharedStatusUi();
-      client.subscribe(SHARED_DISPLAY_TOPIC, { qos: 1 });
-      if (state.sharedPending) {
-        client.publish(SHARED_DISPLAY_TOPIC, JSON.stringify(state.sharedPending), { qos: 1, retain: true });
-        state.sharedPending = null;
-      }
+      [SHARED_DISPLAY_TOPIC, SHARED_SHORTCUTS_TOPIC, SHARED_NOTES_TOPIC].forEach(topic => client.subscribe(topic, { qos: 1 }));
+      Object.values(state.sharedPending).forEach(pending => {
+        client.publish(pending.topic, JSON.stringify(pending.message), { qos: 1, retain: true });
+      });
+      state.sharedPending = {};
+      state.receivedSharedLibraries = { shortcuts: false, notes: false };
+      seedSharedLibraries();
     });
     client.on('message', (topic, packet) => {
-      if (topic !== SHARED_DISPLAY_TOPIC) return;
-      try { receiveSharedDisplay(JSON.parse(packet.toString())); } catch {}
+      try {
+        const message = JSON.parse(packet.toString());
+        if (topic === SHARED_DISPLAY_TOPIC) receiveSharedDisplay(message);
+        else if (topic === SHARED_SHORTCUTS_TOPIC) receiveSharedLibrary('shortcuts', message);
+        else if (topic === SHARED_NOTES_TOPIC) receiveSharedLibrary('notes', message);
+      } catch {}
     });
     client.on('close', () => {
       state.sharedStatus = 'offline';
@@ -178,6 +233,7 @@ function connectSharedDisplay() {
     updateSharedStatusUi();
   }
 }
+
 function publishDisplay(payload) {
   const message = { ...payload, updatedAt: Date.now(), sourceId: state.sharedClientId };
   saveStored('bible-display-state', message);
@@ -372,28 +428,40 @@ function adjacentVerseRef(ref, delta) {
   return { book, chapter, verse };
 }
 function previewPanelHtml() {
-  const items = displayItems();
+  const payload = readDisplayState();
+  const items = payload.items || [];
+  const notes = payload.type === 'notes' && Array.isArray(payload.notes) ? payload.notes : [];
   const first = items[0];
-  const title = items.length === 1 ? first.reference : items.length ? `${items.length} passages on screen` : 'Live preview';
-  const body = !items.length
-    ? '<p class="preview-empty">Nothing is on the second screen yet.</p>'
-    : items.length === 1
+  let title = 'Live preview';
+  let body = '<p class="preview-empty">Nothing is on the second screen yet.</p>';
+  if (notes.length) {
+    title = notes.length === 1 ? 'Prayer note on screen' : `${notes.length} prayer notes on screen`;
+    body = notes.length === 1
+      ? `<p class="preview-reference">${escapeHtml(notes[0].names || 'Prayer note')}</p><p class="preview-text note-preview-text">${escapeHtml(summarizeText(notes[0].note, 170))}</p><p class="preview-subtext">${escapeHtml([formatNoteDate(notes[0].date), formatNoteTime(notes[0].time)].filter(Boolean).join(' • '))}</p>`
+      : `<div class="preview-list">${notes.map(note => `<span>${escapeHtml(note.names || 'Prayer note')}</span>`).join('')}</div>`;
+  } else if (items.length) {
+    title = items.length === 1 ? first.reference : `${items.length} passages on screen`;
+    body = items.length === 1
       ? `<p class="preview-reference">${escapeHtml(first.reference)}</p><p class="preview-text">${escapeHtml(summarizeText(first.telugu, 145))}</p><p class="preview-subtext">${escapeHtml(summarizeText(first.english, 115))}</p>`
       : `<div class="preview-list">${items.map(item => `<span>${escapeHtml(item.reference)}</span>`).join('')}</div>`;
+  }
+  const verseControls = notes.length ? '' : `
+      <div class="preview-actions">
+        <button class="icon-text-button" type="button" data-action="display-prev" aria-label="Previous verse">‹ Prev</button>
+        <button class="icon-text-button" type="button" data-action="display-next" aria-label="Next verse">Next ›</button>
+      </div>`;
   return `
     <aside class="preview-panel" data-preview-panel>
       <div class="panel-heading"><span>${escapeHtml(title)}</span><small>2nd screen</small></div>
       <div class="preview-box">${body}</div>
-      <div class="preview-actions">
-        <button class="icon-text-button" type="button" data-action="display-prev" aria-label="Previous verse">‹ Prev</button>
-        <button class="icon-text-button" type="button" data-action="display-next" aria-label="Next verse">Next ›</button>
-      </div>
+      ${verseControls}
       <div class="preview-actions main-actions">
         <button class="button compact-primary" type="button" data-action="open-display">Open 2nd screen</button>
         <button class="button secondary-light" type="button" data-action="clear-display">Clear</button>
       </div>
     </aside>`;
 }
+
 function refreshPreviewPanel() {
   const panel = document.querySelector('[data-preview-panel]');
   if (panel) panel.outerHTML = previewPanelHtml();
@@ -417,7 +485,7 @@ function parseHash() {
 }
 
 function displayLink() {
-  return `${location.origin}${location.pathname}#/display`;
+  return `${location.origin}${location.pathname}${location.search}#/display`;
 }
 function goHomeSection(sectionId = null) {
   state.menuOpen = false;
@@ -436,6 +504,7 @@ function menuHtml() {
         <button class="menu-item" type="button" data-action="clear-display"><span>Clear display</span><small>white screen</small></button>
         <button class="menu-item" type="button" data-action="goto-home"><span>Operator home</span><small>fast verse picker</small></button>
         <button class="menu-item" type="button" data-action="goto-shortcuts"><span>Shortcut verses</span><small>add or edit</small></button>
+        <button class="menu-item" type="button" data-action="goto-notes"><span>Prayer notes</span><small>show on screen</small></button>
         <div class="menu-status"><span data-sync-status data-state="${state.sharedStatus}">${sharedStatusLabel()}</span></div>
       </aside>
     </div>`;
@@ -487,6 +556,30 @@ function projectionSizeClass(items) {
 function renderDisplayPayload(payload) {
   document.title = 'Bible Display';
   const items = payload?.items || [];
+  if (payload?.type === 'notes') {
+    const notes = Array.isArray(payload.notes) ? payload.notes : [];
+    if (!notes.length) {
+      app.innerHTML = `<main class="projection-screen projection-waiting"><div class="waiting-mark">✝</div><h1>Bible</h1></main>`;
+      return;
+    }
+    const cards = notes.map(note => `
+      <article class="projection-note-card">
+        <h2>${escapeHtml(note.names || 'Prayer note')}</h2>
+        <p>${escapeHtml(note.note || '')}</p>
+        ${noteScheduleHtml(note)}
+        ${note.address ? `<div class="projection-note-address">${escapeHtml(note.address)}</div>` : ''}
+      </article>`).join('');
+    app.innerHTML = `
+      <main class="projection-screen projection-notes-screen notes-${Math.min(notes.length, 3)}">
+        <div class="display-local-controls">
+          <button type="button" data-action="font-down" aria-label="Smaller text">A−</button>
+          <button type="button" data-action="font-up" aria-label="Larger text">A+</button>
+          <button type="button" data-action="toggle-fullscreen" aria-label="Fullscreen">Full</button>
+        </div>
+        <div class="projection-notes-content">${cards}</div>
+      </main>`;
+    return;
+  }
   if (!items.length) {
     app.innerHTML = `
       <main class="projection-screen projection-waiting">
@@ -558,6 +651,153 @@ function recentsSectionHtml() {
       </div>
       <div class="recent-grid">${cards || '<div class="empty-state small-empty">Displayed verses appear here.</div>'}</div>
     </section>`;
+}
+
+function inputDateValue(date = new Date()) {
+  const pad = number => String(number).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+function inputTimeValue(date = new Date()) {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+function formatNoteDate(value) {
+  if (!value) return '';
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+  return `${String(date.getDate()).padStart(2, '0')} ${months[date.getMonth()]} ${date.getFullYear()} (${days[date.getDay()]})`;
+}
+function formatNoteTime(value) {
+  if (!value) return '';
+  const [hourText, minuteText] = value.split(':');
+  const hour = Number(hourText);
+  if (Number.isNaN(hour)) return value;
+  const suffix = hour >= 12 ? 'PM' : 'AM';
+  const hour12 = hour % 12 || 12;
+  return `${String(hour12).padStart(2, '0')}:${minuteText || '00'}${suffix}`;
+}
+function noteScheduleHtml(note) {
+  const parts = [];
+  if (note.date) parts.push(`<span>${escapeHtml(formatNoteDate(note.date))}</span>`);
+  if (note.time) parts.push(`<span>${escapeHtml(formatNoteTime(note.time))}</span>`);
+  return parts.length ? `<div class="note-schedule">${parts.join('')}</div>` : '';
+}
+function notesSectionHtml() {
+  const activeIds = new Set(state.notes.map(note => note.id));
+  state.selectedNotes = new Set([...state.selectedNotes].filter(id => activeIds.has(id)));
+  const cards = state.notes.map(note => `
+    <article class="note-card">
+      <div class="note-card-top">
+        <label class="note-mark"><input type="checkbox" data-select-note="${escapeAttr(note.id)}" ${state.selectedNotes.has(note.id) ? 'checked' : ''}> Mark</label>
+        <button class="note-show-button" type="button" data-note-show="${escapeAttr(note.id)}">Show</button>
+      </div>
+      <h3>${escapeHtml(note.names || 'Prayer note')}</h3>
+      <p>${escapeHtml(note.note || '')}</p>
+      ${noteScheduleHtml(note)}
+      ${note.address ? `<div class="note-address">${escapeHtml(note.address)}</div>` : ''}
+      <div class="note-actions">
+        <button type="button" data-note-edit="${escapeAttr(note.id)}">Edit</button>
+        <button type="button" data-note-delete="${escapeAttr(note.id)}">Delete</button>
+      </div>
+    </article>`).join('');
+  return `
+    <section class="library-section compact-section" id="notes">
+      <div class="section-head slim">
+        <div class="section-title"><h2>Prayer notes</h2><p>Mark notes and show them on screen 2.</p></div>
+        <div class="section-actions">
+          <button class="pill-control small-pill" type="button" data-action="notes-show-marked">Show marked</button>
+          <button class="button compact-primary" type="button" data-action="note-add">+ Add</button>
+        </div>
+      </div>
+      <div class="notes-grid">${cards || '<div class="empty-state small-empty">No prayer notes yet. Add names, date, time, and prayer details.</div>'}</div>
+    </section>`;
+}
+function noteModalHtml() {
+  if (!state.noteModal) return '';
+  const modal = state.noteModal;
+  return `
+    <div class="modal-backdrop" data-note-modal-backdrop>
+      <form class="shortcut-modal note-modal" data-note-form aria-label="Prayer note editor">
+        <div class="modal-head"><h2>${modal.id ? 'Edit prayer note' : 'Add prayer note'}</h2><button type="button" data-action="note-close" aria-label="Close">×</button></div>
+        <label class="field-label">Name(s)
+          <input name="names" required value="${escapeAttr(modal.names || '')}" placeholder="Names or family" autocomplete="off">
+        </label>
+        <label class="field-label">Prayer note
+          <textarea name="note" required rows="4" placeholder="Write the prayer request or announcement">${escapeHtml(modal.note || '')}</textarea>
+        </label>
+        <div class="picker-select-row">
+          <label class="field-label">Date
+            <input type="date" name="date" value="${escapeAttr(modal.date || '')}">
+          </label>
+          <label class="field-label">Time
+            <input type="time" name="time" value="${escapeAttr(modal.time || '')}">
+          </label>
+        </div>
+        <label class="field-label">Address <span class="optional-label">optional</span>
+          <input name="address" value="${escapeAttr(modal.address || '')}" placeholder="House, church, or place" autocomplete="off">
+        </label>
+        <div class="modal-actions">
+          <button class="button secondary-light" type="button" data-action="note-close">Cancel</button>
+          <button class="button compact-primary" type="submit">${modal.id ? 'Save changes' : 'Add note'}</button>
+        </div>
+      </form>
+    </div>`;
+}
+function openNoteEditor(note = null) {
+  state.noteModal = note ? { ...note } : {
+    id: null,
+    names: '',
+    note: '',
+    date: inputDateValue(),
+    time: inputTimeValue(),
+    address: '',
+  };
+  renderHome();
+  setTimeout(() => document.querySelector('[data-note-form] input[name="names"]')?.focus(), 0);
+}
+function sendNotesToDisplay(notes) {
+  const clean = notes.filter(note => note && (note.names || note.note)).map(note => ({
+    id: note.id || makeId(),
+    names: String(note.names || '').trim(),
+    note: String(note.note || '').trim(),
+    date: note.date || '',
+    time: note.time || '',
+    address: String(note.address || '').trim(),
+  }));
+  if (!clean.length) {
+    showToast('Mark at least one prayer note');
+    return;
+  }
+  publishDisplay({ type: 'notes', items: [], notes: clean });
+  showToast(clean.length === 1 ? 'Prayer note sent to second screen' : 'Prayer notes sent to second screen');
+}
+function handleNoteSubmit(form) {
+  const data = new FormData(form);
+  const note = {
+    id: state.noteModal?.id || makeId(),
+    names: String(data.get('names') || '').trim(),
+    note: String(data.get('note') || '').trim(),
+    date: String(data.get('date') || ''),
+    time: String(data.get('time') || ''),
+    address: String(data.get('address') || '').trim(),
+    updatedAt: Date.now(),
+  };
+  if (!note.names || !note.note) {
+    showToast('Add names and prayer note');
+    return;
+  }
+  if (state.noteModal?.id) {
+    const index = state.notes.findIndex(item => item.id === state.noteModal.id);
+    if (index >= 0) state.notes[index] = note;
+  } else {
+    state.notes.unshift(note);
+  }
+  saveNotesLocal(state.notes);
+  publishNotes();
+  state.noteModal = null;
+  renderHome();
+  showToast('Prayer note saved');
 }
 
 function optionsHtml(values, selected, labeler = value => value) {
@@ -641,16 +881,6 @@ function passagePickerHtml() {
       </div>
     </section>`;
 }
-function quickAccessHtml() {
-  const quick = popularVerses.map(item => `<a class="quick-link compact-quick" data-open-verse data-ref="${item.book}/${item.chapter}/${item.verse}" href="${verseHref(item.book, item.chapter, item.verse)}">
-      <span>${escapeHtml(item.label)}</span><small>${escapeHtml(item.note)}</small>
-    </a>`).join('');
-  return `
-    <aside class="quick-card modern-side-card">
-      <div class="panel-heading"><span>Quick verses</span><small>frequent</small></div>
-      <div class="quick-list compact-list">${quick}</div>
-    </aside>`;
-}
 function renderHome() {
   document.title = 'Bible | English Telugu';
   const cards = filteredBooks().map(book => `
@@ -664,11 +894,11 @@ function renderHome() {
       <div class="operator-primary">
         ${passagePickerHtml()}
         ${shortcutsSectionHtml()}
+        ${notesSectionHtml()}
         ${recentsSectionHtml()}
       </div>
       <div class="operator-sidebar">
         ${previewPanelHtml()}
-        ${quickAccessHtml()}
       </div>
     </div>
     <section id="books" class="library-section books-section">
@@ -681,33 +911,55 @@ function renderHome() {
       <div class="book-grid">${cards}</div>
     </section>
     <p class="footer-note">English text: King James Version (public domain). Telugu text: <a href="http://www.freebiblesindia.in" target="_blank" rel="noopener">Free Bibles India</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. <a href="https://app.devin.ai/sessions/b6e9ba4ebc744537a47951d02ff63abe">Request changes</a></p>
-    ${shortcutModalHtml()}`);
+    ${shortcutModalHtml()}
+    ${noteModalHtml()}`);
 }
 async function renderBook(bookId) {
   const meta = bookMeta(bookId);
   if (!meta) throw new Error('Book not found');
   document.title = `${meta.english} | Bible`;
-  const tiles = Array.from({ length: meta.chapterCount }, (_, index) => {
+  const selectedChapter = clamp(Number(state.bookBrowse[meta.id]) || 1, 1, meta.chapterCount);
+  state.bookBrowse[meta.id] = selectedChapter;
+  saveStored('bible-book-browse', state.bookBrowse);
+  const chapterButtons = Array.from({ length: meta.chapterCount }, (_, index) => {
     const chapter = index + 1;
-    return `<a class="chapter-tile" href="${readHref(meta.id, chapter)}"><strong>${chapter}</strong><span>${meta.verseCounts[index]} verses</span></a>`;
+    return `<button type="button" class="number-tile ${chapter === selectedChapter ? 'active' : ''}" data-book-browse-chapter="${chapter}">${chapter}</button>`;
+  }).join('');
+  const verseCount = meta.verseCounts[selectedChapter - 1];
+  const verseButtons = Array.from({ length: verseCount }, (_, index) => {
+    const verse = index + 1;
+    return `<a class="number-tile verse-number-link" data-open-verse data-ref="${meta.id}/${selectedChapter}/${verse}" href="${verseHref(meta.id, selectedChapter, verse)}">${verse}</a>`;
   }).join('');
   app.innerHTML = pageShell(`
     <div class="crumb-row">
       <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Books</a><span>›</span><span>${escapeHtml(meta.english)}</span></nav>
     </div>
-    <section class="chapter-hero">
-      <div><h1>${escapeHtml(meta.english)}<span class="telugu-title">${escapeHtml(meta.telugu)}</span></h1></div>
-      <div class="chapter-count"><strong>${meta.chapterCount}</strong>${teluguUi.chapters}</div>
-    </section>
-    <div class="chapter-grid">${tiles}</div>`);
+    <section class="book-browser-panel">
+      <div class="book-browser-head">
+        <div><h1>${escapeHtml(meta.english)}</h1><p>${escapeHtml(meta.telugu)}</p></div>
+        <a class="button compact-primary show-all-button" href="${readHref(meta.id, selectedChapter)}">Show all</a>
+      </div>
+      <div class="book-browser-grid">
+        <div class="book-chapter-picker">
+          <div class="picker-label"><span>Chapter</span><strong>${selectedChapter}</strong></div>
+          <div class="number-grid chapter-numbers book-chapter-numbers">${chapterButtons}</div>
+        </div>
+        <div class="book-verse-picker">
+          <div class="picker-label"><span>Verse numbers</span><strong>${verseCount}</strong></div>
+          <div class="number-grid verse-numbers book-verse-numbers">${verseButtons}</div>
+          <p class="book-picker-help">Tap a verse number to show it on screen 2. Use <strong>Show all</strong> to read the full chapter.</p>
+        </div>
+      </div>
+    </section>`);
 }
 
-function verseTextHtml(verseRow, mode) {
-  const [, , english, telugu] = verseRow;
-  const parts = [];
-  if (mode === 'both' || mode === 'telugu') parts.push(`<p class="text-te">${escapeHtml(telugu)}</p>`);
-  if (mode === 'both' || mode === 'english') parts.push(`<p class="text-en">${escapeHtml(english)}</p>`);
-  return parts.join('');
+function verseTextHtml(row, mode = 'both') {
+  const [, , english, telugu] = row;
+  const teluguHtml = `<p class="text-te">${escapeHtml(telugu)}</p>`;
+  const englishHtml = `<p class="text-en">${escapeHtml(english)}</p>`;
+  if (mode === 'telugu') return teluguHtml;
+  if (mode === 'english') return englishHtml;
+  return teluguHtml + englishHtml;
 }
 
 function selectionPanelHtml() {
@@ -1067,7 +1319,8 @@ function handleShortcutSubmit(form) {
   } else {
     state.shortcuts.unshift({ id: makeId(), label: label || defaultLabel, refs: normalized });
   }
-  saveStored('bible-shortcuts', state.shortcuts);
+  saveShortcutsLocal(state.shortcuts);
+  publishShortcuts();
   state.shortcutModal = null;
   renderHome();
   showToast('Shortcut saved');
@@ -1090,6 +1343,23 @@ function bindEvents() {
     if (event.target.matches('[data-modal-backdrop]')) {
       state.shortcutModal = null;
       renderHome();
+      return;
+    }
+    if (event.target.matches('[data-note-modal-backdrop]')) {
+      state.noteModal = null;
+      renderHome();
+      return;
+    }
+
+    const bookBrowseChapter = event.target.closest('[data-book-browse-chapter]');
+    if (bookBrowseChapter) {
+      const { name, parts } = parseHash();
+      const bookId = name === 'book' ? Number(parts[1]) : null;
+      if (bookId) {
+        state.bookBrowse[bookId] = Number(bookBrowseChapter.dataset.bookBrowseChapter);
+        saveStored('bible-book-browse', state.bookBrowse);
+        renderBook(bookId);
+      }
       return;
     }
 
@@ -1144,10 +1414,34 @@ function bindEvents() {
     if (shortcutDelete) {
       const shortcut = state.shortcuts.find(item => item.id === shortcutDelete.dataset.shortcutDelete);
       if (shortcut && confirm(`Delete shortcut “${shortcut.label}”?`)) {
-        state.shortcuts = state.shortcuts.filter(item => item.id !== shortcut.id);
-        saveStored('bible-shortcuts', state.shortcuts);
+        saveShortcutsLocal(state.shortcuts.filter(item => item.id !== shortcut.id));
+        publishShortcuts();
         renderHome();
         showToast('Shortcut deleted');
+      }
+      return;
+    }
+    const noteShow = event.target.closest('[data-note-show]');
+    if (noteShow) {
+      const note = state.notes.find(item => item.id === noteShow.dataset.noteShow);
+      if (note) sendNotesToDisplay([note]);
+      return;
+    }
+    const noteEdit = event.target.closest('[data-note-edit]');
+    if (noteEdit) {
+      const note = state.notes.find(item => item.id === noteEdit.dataset.noteEdit);
+      if (note) openNoteEditor(note);
+      return;
+    }
+    const noteDelete = event.target.closest('[data-note-delete]');
+    if (noteDelete) {
+      const note = state.notes.find(item => item.id === noteDelete.dataset.noteDelete);
+      if (note && confirm(`Delete prayer note for “${note.names}”?`)) {
+        state.selectedNotes.delete(note.id);
+        saveNotesLocal(state.notes.filter(item => item.id !== note.id));
+        publishNotes();
+        renderHome();
+        showToast('Prayer note deleted');
       }
       return;
     }
@@ -1222,6 +1516,7 @@ function bindEvents() {
       route();
     } else if (type === 'goto-home') goHomeSection();
     else if (type === 'goto-shortcuts') goHomeSection('shortcuts');
+    else if (type === 'goto-notes') goHomeSection('notes');
     else if (type === 'copy-display-link') {
       navigator.clipboard?.writeText(displayLink()).then(() => showToast('Display link copied'));
     } else if (type === 'display-prev') stepDisplayVerse(-1);
@@ -1237,6 +1532,13 @@ function bindEvents() {
       clearVerseSelection();
     } else if (type === 'clear-selected') clearVerseSelection();
     else if (type === 'shortcut-add') openShortcutEditor();
+    else if (type === 'note-add') openNoteEditor();
+    else if (type === 'note-close') {
+      state.noteModal = null;
+      renderHome();
+    } else if (type === 'notes-show-marked') {
+      sendNotesToDisplay(state.notes.filter(note => state.selectedNotes.has(note.id)));
+    }
     else if (type === 'shortcut-close') {
       state.shortcutModal = null;
       renderHome();
@@ -1249,6 +1551,12 @@ function bindEvents() {
   });
 
   document.addEventListener('change', event => {
+    const noteCheck = event.target.closest('input[data-select-note]');
+    if (noteCheck) {
+      if (noteCheck.checked) state.selectedNotes.add(noteCheck.dataset.selectNote);
+      else state.selectedNotes.delete(noteCheck.dataset.selectNote);
+      return;
+    }
     const verseCheck = event.target.closest('input[data-select-verse]');
     if (verseCheck) {
       toggleVerseSelection(verseCheck.dataset.selectVerse, verseCheck.checked);
@@ -1296,6 +1604,12 @@ function bindEvents() {
   });
 
   document.addEventListener('submit', event => {
+    const noteForm = event.target.closest('[data-note-form]');
+    if (noteForm) {
+      event.preventDefault();
+      handleNoteSubmit(noteForm);
+      return;
+    }
     const shortcutForm = event.target.closest('[data-shortcut-form]');
     if (shortcutForm) {
       event.preventDefault();
