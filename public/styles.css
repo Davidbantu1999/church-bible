@@ -1,36 +1,36 @@
 @font-face {
   font-family: "Noto Sans Telugu";
-  src: url("/fonts/noto-sans-telugu-400.ttf") format("truetype");
+  src: url("fonts/noto-sans-telugu-400.ttf") format("truetype");
   font-weight: 400; font-style: normal; font-display: swap;
 }
 @font-face {
   font-family: "Noto Sans Telugu";
-  src: url("/fonts/noto-sans-telugu-600.ttf") format("truetype");
+  src: url("fonts/noto-sans-telugu-600.ttf") format("truetype");
   font-weight: 600; font-style: normal; font-display: swap;
 }
 @font-face {
   font-family: "Noto Sans Telugu";
-  src: url("/fonts/noto-sans-telugu-700.ttf") format("truetype");
+  src: url("fonts/noto-sans-telugu-700.ttf") format("truetype");
   font-weight: 700; font-style: normal; font-display: swap;
 }
 @font-face {
   font-family: "Noto Sans Telugu";
-  src: url("/fonts/noto-sans-telugu-800.ttf") format("truetype");
+  src: url("fonts/noto-sans-telugu-800.ttf") format("truetype");
   font-weight: 800; font-style: normal; font-display: swap;
 }
 @font-face {
   font-family: "Noto Serif Telugu";
-  src: url("/fonts/noto-serif-telugu-400.ttf") format("truetype");
+  src: url("fonts/noto-serif-telugu-400.ttf") format("truetype");
   font-weight: 400; font-style: normal; font-display: swap;
 }
 @font-face {
   font-family: "Noto Serif Telugu";
-  src: url("/fonts/noto-serif-telugu-600.ttf") format("truetype");
+  src: url("fonts/noto-serif-telugu-600.ttf") format("truetype");
   font-weight: 600; font-style: normal; font-display: swap;
 }
 @font-face {
   font-family: "Noto Serif Telugu";
-  src: url("/fonts/noto-serif-telugu-700.ttf") format("truetype");
+  src: url("fonts/noto-serif-telugu-700.ttf") format("truetype");
   font-weight: 700; font-style: normal; font-display: swap;
 }
 
@@ -523,7 +523,7 @@ body { background: var(--bg); color: var(--text); }
 .projection-waiting p { margin: 0; color: #555; font-size: clamp(1rem, 2vw, 1.6rem); }
 .waiting-mark { color: #111; font-size: clamp(3rem, 8vw, 6.5rem); line-height: 1; }
 .display-local-controls {
-  position: fixed; z-index: 5; top: 12px; right: 12px; display: flex; gap: 7px; opacity: .12; transition: opacity .15s ease;
+  position: fixed; z-index: 5; top: 12px; right: 12px; display: flex; gap: 7px; opacity: .28; transition: opacity .15s ease;
 }
 .display-local-controls:hover, .display-local-controls:focus-within { opacity: 1; }
 .display-local-controls button {

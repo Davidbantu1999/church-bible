@@ -74,13 +74,13 @@ async function fetchJson(url) {
   return response.json();
 }
 async function loadBooks() {
-  const data = await fetchJson('/data/books.json?v=20251222');
+  const data = await fetchJson('data/books.json?v=20251222');
   state.books = data.books;
 }
 async function loadBook(id) {
   id = Number(id);
   if (!state.bookCache.has(id)) {
-    state.bookCache.set(id, fetchJson(`/data/book-${id}.json?v=20251222`));
+    state.bookCache.set(id, fetchJson(`data/book-${id}.json?v=20251222`));
   }
   return state.bookCache.get(id);
 }
@@ -216,6 +216,7 @@ function recordRecent(refs) {
   state.recents.unshift({ id: makeId(), refs: normalized, label, openedAt: Date.now() });
   state.recents = state.recents.slice(0, 12);
   saveStored('bible-recent-verses', state.recents);
+  if (parseHash().name === 'home' && !state.shortcutModal) renderHome();
 }
 async function sendRefsToDisplay(refs, { remember = true } = {}) {
   const normalized = normalizeRefs(refs);
