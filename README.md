@@ -34,4 +34,4 @@ Browsers do not allow a web page to force a window onto a particular monitor or 
 
 - English: King James Version, public domain.
 - Telugu: Free Bibles India, Creative Commons Attribution-ShareAlike 4.0. Original work available at http://www.freebiblesindia.in.
-- Telugu source license: `public/data/telugu-license.txt`.
+- Telugu source license: `data/telugu-license.txt`.

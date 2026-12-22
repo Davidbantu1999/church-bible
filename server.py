@@ -4,7 +4,7 @@ import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ROOT = Path(__file__).parent / 'public'
+ROOT = Path(__file__).parent
 PORT = int(os.environ.get('PORT', '4173'))
 COMPRESSIBLE = {'.html', '.css', '.js', '.json', '.txt', '.svg'}
 

@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TELUGU_SRC = Path(os.environ.get('TELUGU_SRC', '/tmp/free-telugu'))
 ENGLISH_SRC = Path(os.environ.get('ENGLISH_SRC', '/tmp/kjv-src'))
-OUT = ROOT / 'public' / 'data'
+OUT = ROOT / 'data'
 
 CANONICAL_BOOKS = [
     'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy', 'Joshua', 'Judges', 'Ruth',

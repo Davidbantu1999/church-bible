@@ -3,4 +3,7 @@ node_modules/
 *.log
 server.pid
 server.log
+server-*.pid
+server-*.log
 __pycache__/
+.runtime/
