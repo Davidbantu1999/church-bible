@@ -961,3 +961,6 @@ a.number-tile.active { color: #fff; }
   .book-chapter-numbers, .book-verse-numbers { grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 5px; }
   .projection-note-card { border-width: 2px; padding: 20px 14px; }
 }
+@media (min-width: 701px) {
+  .note-card { height: 230px; }
+}
