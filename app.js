@@ -25,7 +25,7 @@ const state = {
   sharedClient: null,
   sharedStatus: 'offline',
   sharedPending: {},
-  receivedSharedLibraries: { shortcuts: false, notes: false },
+  receivedSharedLibraries: { shortcuts: false, notes: false, recents: false },
   sharedClientId: `bible-${Math.random().toString(36).slice(2, 10)}`,
 };
 
@@ -113,6 +113,7 @@ const SHARED_TOPIC_ROOT = `church-bible/davidbantu1999/projection/${SHARED_NAMES
 const SHARED_DISPLAY_TOPIC = SHARED_TOPIC_ROOT;
 const SHARED_SHORTCUTS_TOPIC = `${SHARED_TOPIC_ROOT}/shortcuts`;
 const SHARED_NOTES_TOPIC = `${SHARED_TOPIC_ROOT}/notes`;
+const SHARED_RECENTS_TOPIC = `${SHARED_TOPIC_ROOT}/recents`;
 const SHARED_DISPLAY_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
 
 function sharedStatusLabel() {
@@ -171,15 +172,29 @@ function publishNotes() {
     sourceId: state.sharedClientId,
   }, 'notes');
 }
+function saveRecentsLocal(items, updatedAt = Date.now()) {
+  state.recents = items;
+  saveStored('bible-recent-verses', items);
+  localStorage.setItem('bible-recent-verses-updated-at', String(updatedAt));
+}
+function publishRecents() {
+  publishSharedMessage(SHARED_RECENTS_TOPIC, {
+    items: state.recents,
+    updatedAt: libraryUpdatedAt('bible-recent-verses'),
+    sourceId: state.sharedClientId,
+  }, 'recents');
+}
 function receiveSharedLibrary(kind, message) {
   if (!message || !Array.isArray(message.items)) return;
   const isShortcuts = kind === 'shortcuts';
-  const storageKey = isShortcuts ? 'bible-shortcuts' : 'bible-notes';
+  const isNotes = kind === 'notes';
+  const storageKey = isShortcuts ? 'bible-shortcuts' : isNotes ? 'bible-notes' : 'bible-recent-verses';
   state.receivedSharedLibraries[kind] = true;
   if (message.sourceId === state.sharedClientId) return;
   if (Number(message.updatedAt || 0) < libraryUpdatedAt(storageKey)) return;
   if (isShortcuts) saveShortcutsLocal(message.items, Number(message.updatedAt || Date.now()));
-  else saveNotesLocal(message.items, Number(message.updatedAt || Date.now()));
+  else if (isNotes) saveNotesLocal(message.items, Number(message.updatedAt || Date.now()));
+  else saveRecentsLocal(message.items, Number(message.updatedAt || Date.now()));
   if (parseHash().name === 'home' && !state.shortcutModal && !state.noteModal) renderHome();
 }
 function seedSharedLibraries() {
@@ -187,6 +202,7 @@ function seedSharedLibraries() {
     if (!state.sharedClient?.connected) return;
     if (!state.receivedSharedLibraries.shortcuts) publishShortcuts();
     if (!state.receivedSharedLibraries.notes) publishNotes();
+    if (!state.receivedSharedLibraries.recents) publishRecents();
   }, 5000);
 }
 function connectSharedDisplay() {
@@ -204,12 +220,12 @@ function connectSharedDisplay() {
     client.on('connect', () => {
       state.sharedStatus = 'online';
       updateSharedStatusUi();
-      [SHARED_DISPLAY_TOPIC, SHARED_SHORTCUTS_TOPIC, SHARED_NOTES_TOPIC].forEach(topic => client.subscribe(topic, { qos: 1 }));
+      [SHARED_DISPLAY_TOPIC, SHARED_SHORTCUTS_TOPIC, SHARED_NOTES_TOPIC, SHARED_RECENTS_TOPIC].forEach(topic => client.subscribe(topic, { qos: 1 }));
       Object.values(state.sharedPending).forEach(pending => {
         client.publish(pending.topic, JSON.stringify(pending.message), { qos: 1, retain: true });
       });
       state.sharedPending = {};
-      state.receivedSharedLibraries = { shortcuts: false, notes: false };
+      state.receivedSharedLibraries = { shortcuts: false, notes: false, recents: false };
       seedSharedLibraries();
     });
     client.on('message', (topic, packet) => {
@@ -218,6 +234,7 @@ function connectSharedDisplay() {
         if (topic === SHARED_DISPLAY_TOPIC) receiveSharedDisplay(message);
         else if (topic === SHARED_SHORTCUTS_TOPIC) receiveSharedLibrary('shortcuts', message);
         else if (topic === SHARED_NOTES_TOPIC) receiveSharedLibrary('notes', message);
+        else if (topic === SHARED_RECENTS_TOPIC) receiveSharedLibrary('recents', message);
       } catch {}
     });
     client.on('close', () => {
@@ -340,17 +357,35 @@ ${item.telugu}`;
   }
   return groups;
 }
+function chapterGroupKey(refs) {
+  if (!refs.length) return '';
+  const first = refs[0];
+  return refs.every(ref => ref.book === first.book && ref.chapter === first.chapter) ? `${first.book}/${first.chapter}` : '';
+}
+function entryChapterGroupKey(entry) {
+  return chapterGroupKey(normalizeRefs(entry?.refs || []));
+}
 function recordRecent(refs) {
   const normalized = normalizeRefs(refs);
   if (!normalized.length) return;
-  const key = JSON.stringify(normalized);
-  const label = normalized.map(formatRef).join('  •  ');
-  state.recents = state.recents.filter(entry => JSON.stringify(entry.refs || []) !== key);
-  state.recents.unshift({ id: makeId(), refs: normalized, label, openedAt: Date.now() });
+  const groups = new Map();
+  for (const ref of normalized) {
+    const key = `${ref.book}/${ref.chapter}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(ref);
+  }
+  const now = Date.now();
+  for (const [chapterKey, chapterRefs] of [...groups.entries()].reverse()) {
+    const label = chapterRefs.map(formatRef).join('  •  ');
+    state.recents = state.recents.filter(entry => entryChapterGroupKey(entry) !== chapterKey);
+    state.recents.unshift({ id: makeId(), refs: chapterRefs, label, chapterKey, openedAt: now });
+  }
   state.recents = state.recents.slice(0, 12);
-  saveStored('bible-recent-verses', state.recents);
-  if (parseHash().name === 'home' && !state.shortcutModal) renderHome();
+  saveRecentsLocal(state.recents);
+  publishRecents();
+  if (parseHash().name === 'home' && !state.shortcutModal && !state.noteModal) renderHome();
 }
+
 async function sendRefsToDisplay(refs, { remember = true } = {}) {
   const normalized = normalizeRefs(refs);
   if (!normalized.length) {
@@ -452,7 +487,7 @@ function previewPanelHtml() {
       </div>`;
   return `
     <aside class="preview-panel" data-preview-panel>
-      <div class="panel-heading"><span>${escapeHtml(title)}</span><small>2nd screen</small></div>
+      <div class="panel-heading"><span>${escapeHtml(title)}</span></div>
       <div class="preview-box">${body}</div>
       ${verseControls}
       <div class="preview-actions main-actions">
@@ -505,10 +540,40 @@ function menuHtml() {
         <button class="menu-item" type="button" data-action="goto-home"><span>Operator home</span><small>fast verse picker</small></button>
         <button class="menu-item" type="button" data-action="goto-shortcuts"><span>Shortcut verses</span><small>add or edit</small></button>
         <button class="menu-item" type="button" data-action="goto-notes"><span>Prayer notes</span><small>show on screen</small></button>
-        <div class="menu-status"><span data-sync-status data-state="${state.sharedStatus}">${sharedStatusLabel()}</span></div>
       </aside>
     </div>`;
 }
+function hideSearchSuggestions() {
+  document.querySelectorAll('[data-search-suggestions]').forEach(box => {
+    box.hidden = true;
+    box.innerHTML = '';
+  });
+}
+function updateSearchSuggestions(input) {
+  const box = input.closest('.search-form')?.querySelector('[data-search-suggestions]');
+  if (!box) return;
+  const query = normalizeSpaces(input.value || '');
+  if (!query) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  const lower = query.toLocaleLowerCase();
+  const direct = parseReference(query);
+  const directHtml = direct ? `<button class="search-suggestion direct-suggestion" type="button" data-search-direct="${direct.type}/${direct.book}/${direct.chapter || ''}/${direct.verse || ''}">
+      <strong>${escapeHtml(query)}</strong><span>${direct.type === 'verse' ? 'Show verse' : direct.type === 'chapter' ? 'Open chapter' : 'Open book'}</span>
+    </button>` : '';
+  const matches = state.books.filter(book => {
+    const names = [book.english, book.telugu, ...(book.aliases || [])].map(name => normalizeSpaces(name).toLocaleLowerCase());
+    return names.some(name => name.startsWith(lower) || (query.length > 2 && name.includes(lower)));
+  }).slice(0, 7);
+  const booksHtml = matches.map(book => `<button class="search-suggestion" type="button" data-search-book="${book.id}">
+      <strong>${escapeHtml(book.english)}</strong><span>${escapeHtml(book.telugu)} • ${book.chapterCount} chapters</span>
+    </button>`).join('');
+  box.innerHTML = directHtml + booksHtml;
+  box.hidden = !(directHtml || booksHtml);
+}
+
 function pageShell(content, searchValue = '') {
   return `
     <header class="topbar">
@@ -524,9 +589,9 @@ function pageShell(content, searchValue = '') {
         <input type="search" name="q" value="${escapeAttr(searchValue)}" autocomplete="off" enterkeyhint="search"
           placeholder="John 3:16, కీర్తనల గ్రంథము 23:1, or search" aria-label="Reference or word search">
         <button class="search-submit" type="submit">Open</button>
+        <div class="search-suggestions" data-search-suggestions hidden></div>
       </form>
       <div class="top-actions">
-        <span class="sync-pill" data-sync-status data-state="${state.sharedStatus}">${sharedStatusLabel()}</span>
         <button class="pill-control hide-small" type="button" data-action="font-reset" title="Reset reading size">Aa</button>
       </div>
     </header>
@@ -617,26 +682,37 @@ function shortcutReferenceText(shortcut) {
   return (shortcut.refs || []).map(formatRef).join('  •  ');
 }
 function shortcutsSectionHtml() {
-  const cards = state.shortcuts.map(shortcut => `
-    <div class="shortcut-card">
-      <button class="shortcut-main" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}">
-        <strong>${escapeHtml(shortcut.label || shortcutReferenceText(shortcut))}</strong>
-        <span>${escapeHtml(shortcutReferenceText(shortcut))}</span>
-      </button>
-      <div class="shortcut-actions">
-        <button type="button" data-shortcut-edit="${escapeAttr(shortcut.id)}" aria-label="Edit ${escapeAttr(shortcut.label || 'shortcut')}">Edit</button>
-        <button type="button" data-shortcut-delete="${escapeAttr(shortcut.id)}" aria-label="Delete ${escapeAttr(shortcut.label || 'shortcut')}">Delete</button>
+  const cards = state.shortcuts.map(shortcut => {
+    const refs = normalizeRefs(shortcut.refs || []);
+    const verseButtons = refs.map(ref => `
+      <button class="shortcut-verse-box" type="button" data-shortcut-verse="${escapeAttr(shortcut.id)}" data-ref="${escapeAttr(refKey(ref))}" title="Show only ${escapeAttr(formatRef(ref))}">
+        <strong>${escapeHtml(formatRef(ref))}</strong><span>Show</span>
+      </button>`).join('');
+    return `
+    <article class="shortcut-card">
+      <div class="shortcut-card-head">
+        <button class="shortcut-main" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}" title="Show all verses in this shortcut">
+          <strong>${escapeHtml(shortcut.label || shortcutReferenceText(shortcut))}</strong>
+          <span>${refs.length > 1 ? `Show all ${refs.length} verses` : 'Show verse'}</span>
+        </button>
+        <div class="shortcut-actions">
+          <button type="button" data-shortcut-edit="${escapeAttr(shortcut.id)}" aria-label="Edit ${escapeAttr(shortcut.label || 'shortcut')}">Edit</button>
+          <button type="button" data-shortcut-delete="${escapeAttr(shortcut.id)}" aria-label="Delete ${escapeAttr(shortcut.label || 'shortcut')}">Delete</button>
+        </div>
       </div>
-    </div>`).join('');
+      <div class="shortcut-verse-list">${verseButtons}</div>
+    </article>`;
+  }).join('');
   return `
     <section class="library-section compact-section" id="shortcuts">
       <div class="section-head slim">
-        <div class="section-title"><h2>Shortcuts</h2><p>One tap sends saved verses.</p></div>
+        <div class="section-title"><h2>Shortcuts</h2><p>Tap one verse box or show the full shortcut.</p></div>
         <button class="button compact-primary" type="button" data-action="shortcut-add">+ Add</button>
       </div>
       <div class="shortcut-grid">${cards || '<div class="empty-state small-empty">No shortcuts yet. Add the verses your church uses often.</div>'}</div>
     </section>`;
 }
+
 function recentsSectionHtml() {
   const cards = state.recents.slice(0, 8).map(entry => `
     <button class="recent-card" type="button" data-recent-open="${escapeAttr(entry.id)}">
@@ -713,6 +789,23 @@ function notesSectionHtml() {
       <div class="notes-grid">${cards || '<div class="empty-state small-empty">No prayer notes yet. Add names, date, time, and prayer details.</div>'}</div>
     </section>`;
 }
+function noteTimeParts(value) {
+  const [hourText, minuteText] = String(value || '18:00').split(':');
+  let hour = Number(hourText);
+  if (Number.isNaN(hour)) hour = 18;
+  const minute = String(Number(minuteText) || 0).padStart(2, '0').slice(0, 2);
+  return {
+    hour12: String(hour % 12 || 12),
+    minute,
+    meridiem: hour >= 12 ? 'PM' : 'AM',
+  };
+}
+function noteMinuteOptions(selected) {
+  const values = new Set(Array.from({ length: 12 }, (_, index) => String(index * 5).padStart(2, '0')));
+  values.add(selected);
+  return [...values].sort();
+}
+
 function noteModalHtml() {
   if (!state.noteModal) return '';
   const modal = state.noteModal;
@@ -730,9 +823,13 @@ function noteModalHtml() {
           <label class="field-label">Date
             <input type="date" name="date" value="${escapeAttr(modal.date || '')}">
           </label>
-          <label class="field-label">Time
-            <input type="time" name="time" value="${escapeAttr(modal.time || '')}">
-          </label>
+          <div class="field-label">Time
+            <div class="time-selects" aria-label="Choose time">
+              <select name="timeHour" aria-label="Hour">${optionsHtml(Array.from({ length: 12 }, (_, index) => String(index + 1)), noteTimeParts(modal.time).hour12)}</select>
+              <select name="timeMinute" aria-label="Minute">${optionsHtml(noteMinuteOptions(noteTimeParts(modal.time).minute), noteTimeParts(modal.time).minute)}</select>
+              <select name="timeMeridiem" aria-label="AM or PM">${optionsHtml(['AM', 'PM'], noteTimeParts(modal.time).meridiem)}</select>
+            </div>
+          </div>
         </div>
         <label class="field-label">Address <span class="optional-label">optional</span>
           <input name="address" value="${escapeAttr(modal.address || '')}" placeholder="House, church, or place" autocomplete="off">
@@ -779,7 +876,13 @@ function handleNoteSubmit(form) {
     names: String(data.get('names') || '').trim(),
     note: String(data.get('note') || '').trim(),
     date: String(data.get('date') || ''),
-    time: String(data.get('time') || ''),
+    time: (() => {
+      const hour12 = Number(data.get('timeHour') || 6);
+      const minute = String(data.get('timeMinute') || '00').padStart(2, '0');
+      const meridiem = String(data.get('timeMeridiem') || 'PM');
+      const hour24 = meridiem === 'PM' ? (hour12 % 12) + 12 : hour12 % 12;
+      return `${String(hour24).padStart(2, '0')}:${minute}`;
+    })(),
     address: String(data.get('address') || '').trim(),
     updatedAt: Date.now(),
   };
@@ -921,6 +1024,17 @@ async function renderBook(bookId) {
   const selectedChapter = clamp(Number(state.bookBrowse[meta.id]) || 1, 1, meta.chapterCount);
   state.bookBrowse[meta.id] = selectedChapter;
   saveStored('bible-book-browse', state.bookBrowse);
+  const book = await loadBook(meta.id);
+  const rows = book.chapters[selectedChapter - 1] || [];
+  const inlineVerses = rows.map(row => {
+    const [verse, end] = row;
+    const key = refKey({ book: meta.id, chapter: selectedChapter, verse });
+    return `<article class="inline-verse-row" id="verse-${meta.id}-${selectedChapter}-${verse}">
+      <div class="inline-verse-number">${escapeHtml(verseNumberLabel(verse, end))}</div>
+      <div class="inline-verse-text">${verseTextHtml(row, 'both')}</div>
+      <button class="inline-show-button" type="button" data-open-verse data-ref="${key}">Show</button>
+    </article>`;
+  }).join('');
   const chapterButtons = Array.from({ length: meta.chapterCount }, (_, index) => {
     const chapter = index + 1;
     return `<button type="button" class="number-tile ${chapter === selectedChapter ? 'active' : ''}" data-book-browse-chapter="${chapter}">${chapter}</button>`;
@@ -947,8 +1061,12 @@ async function renderBook(bookId) {
         <div class="book-verse-picker">
           <div class="picker-label"><span>Verse numbers</span><strong>${verseCount}</strong></div>
           <div class="number-grid verse-numbers book-verse-numbers">${verseButtons}</div>
-          <p class="book-picker-help">Tap a verse number to show it on screen 2. Use <strong>Show all</strong> to read the full chapter.</p>
+          <p class="book-picker-help">Tap a verse number or press <strong>Show</strong> beside a verse to display only that verse. Use <strong>Show all</strong> to read the full chapter.</p>
         </div>
+      </div>
+      <div class="inline-verses-section">
+        <div class="picker-label"><span>Chapter ${selectedChapter} verses</span><strong>${rows.length}</strong></div>
+        <div class="inline-verses-list">${inlineVerses || '<div class="empty-state small-empty">No verses found.</div>'}</div>
       </div>
     </section>`);
 }
@@ -1333,6 +1451,25 @@ function bindEvents() {
     const selectionInput = event.target.closest('input[data-select-verse], .verse-check');
     if (selectionInput) return;
 
+    const searchBook = event.target.closest('[data-search-book]');
+    if (searchBook) {
+      event.preventDefault();
+      hideSearchSuggestions();
+      location.hash = bookHref(Number(searchBook.dataset.searchBook)).slice(1);
+      return;
+    }
+    const searchDirect = event.target.closest('[data-search-direct]');
+    if (searchDirect) {
+      event.preventDefault();
+      hideSearchSuggestions();
+      const [type, book, chapter, verse] = searchDirect.dataset.searchDirect.split('/');
+      if (type === 'verse') sendRefsToDisplay([{ book: Number(book), chapter: Number(chapter), verse: Number(verse) }]);
+      else if (type === 'chapter') location.hash = readHref(Number(book), Number(chapter)).slice(1);
+      else location.hash = bookHref(Number(book)).slice(1);
+      return;
+    }
+    if (!event.target.closest('.search-form')) hideSearchSuggestions();
+
     const scrollBooks = event.target.closest('[data-scroll-books]');
     if (scrollBooks) {
       event.preventDefault();
@@ -1396,6 +1533,12 @@ function bindEvents() {
       return;
     }
 
+    const shortcutVerse = event.target.closest('[data-shortcut-verse]');
+    if (shortcutVerse) {
+      const ref = parseRefKey(shortcutVerse.dataset.ref);
+      if (ref) sendRefsToDisplay([ref]);
+      return;
+    }
     const shortcutOpen = event.target.closest('[data-shortcut-open]');
     if (shortcutOpen) {
       const shortcut = state.shortcuts.find(item => item.id === shortcutOpen.dataset.shortcutOpen);
@@ -1543,8 +1686,8 @@ function bindEvents() {
       state.shortcutModal = null;
       renderHome();
     } else if (type === 'clear-recents') {
-      state.recents = [];
-      saveStored('bible-recent-verses', state.recents);
+      saveRecentsLocal([]);
+      publishRecents();
       renderHome();
       showToast('Recent verses cleared');
     }
@@ -1598,6 +1741,7 @@ function bindEvents() {
   });
 
   document.addEventListener('input', event => {
+    if (event.target.matches('.search-form input[type="search"]')) updateSearchSuggestions(event.target);
     if (event.target.matches('[data-shortcut-form] input[name="label"]') && state.shortcutModal) {
       state.shortcutModal.label = event.target.value;
     }
@@ -1619,6 +1763,7 @@ function bindEvents() {
     const form = event.target.closest('.search-form');
     if (!form) return;
     event.preventDefault();
+    hideSearchSuggestions();
     const query = new FormData(form).get('q').trim();
     if (!query) return;
     const direct = parseReference(query);

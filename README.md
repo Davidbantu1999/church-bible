@@ -11,9 +11,11 @@ A fast English–Telugu Bible projection app for church use.
 - White projection background with black English and Telugu text
 - Mark multiple verses and show them together
 - Guided add, edit, and delete shortcut verses using Bible book/chapter/verse pickers, synchronized across devices
-- Prayer notes with names, date, time, optional address, marking, editing, deletion, and projection on screen 2
-- Recent verses for quick reuse
-- Full Bible book/chapter navigation and keyword/reference search
+- Multi-verse shortcuts show each verse as a separate one-tap projection box
+- Prayer notes with names, date, 12-hour time with AM/PM, optional address, marking, editing, deletion, and projection on screen 2
+- Recent verses for quick reuse, kept to one item per chapter and synchronized across devices
+- Full Bible book/chapter navigation with inline chapter verses and per-verse Show controls
+- Reference search with first-letter book suggestions and direct verse suggestions
 - Responsive desktop, tablet, and mobile layouts
 - Installable browser app manifest; no build step
 
