@@ -15,6 +15,13 @@ const state = {
   recents: loadStored('bible-recent-verses', []),
   displayWindow: null,
   displayChannel: null,
+  menuOpen: false,
+  picker: loadStored('bible-passage-picker', { book: 43, chapter: 3, verse: 16 }),
+  currentRefs: loadStored('bible-current-refs', []),
+  sharedClient: null,
+  sharedStatus: 'offline',
+  sharedPending: null,
+  sharedClientId: `bible-${Math.random().toString(36).slice(2, 10)}`,
 };
 
 function loadStored(key, fallback) {
@@ -103,17 +110,87 @@ function getDisplayChannel() {
 function readDisplayState() {
   return loadStored('bible-display-state', { items: [], updatedAt: 0 });
 }
+
+const SHARED_DISPLAY_TOPIC = 'church-bible/davidbantu1999/projection/7f3a9c2e/v1';
+const SHARED_DISPLAY_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+
+function sharedStatusLabel() {
+  return { online: 'Shared display online', connecting: 'Connecting shared display…', offline: 'Shared display offline' }[state.sharedStatus] || 'Shared display offline';
+}
+function updateSharedStatusUi() {
+  document.querySelectorAll('[data-sync-status]').forEach(el => {
+    el.textContent = sharedStatusLabel();
+    el.dataset.state = state.sharedStatus;
+  });
+}
+function receiveSharedDisplay(message) {
+  if (!message || typeof message !== 'object' || !Array.isArray(message.items)) return;
+  const current = readDisplayState();
+  if (Number(message.updatedAt || 0) < Number(current.updatedAt || 0)) return;
+  saveStored('bible-display-state', message);
+  if (parseHash().name === 'display') renderDisplayPayload(message);
+  else if (parseHash().name === 'home') refreshPreviewPanel();
+}
+function publishSharedDisplay(message) {
+  if (!window.mqtt) return;
+  if (!state.sharedClient) connectSharedDisplay();
+  if (state.sharedClient?.connected) {
+    state.sharedClient.publish(SHARED_DISPLAY_TOPIC, JSON.stringify(message), { qos: 1, retain: true });
+  } else {
+    state.sharedPending = message;
+  }
+}
+function connectSharedDisplay() {
+  if (!window.mqtt || state.sharedClient) return;
+  state.sharedStatus = 'connecting';
+  updateSharedStatusUi();
+  try {
+    const client = window.mqtt.connect(SHARED_DISPLAY_BROKER, {
+      clientId: state.sharedClientId,
+      clean: true,
+      connectTimeout: 7000,
+      reconnectPeriod: 2500,
+    });
+    state.sharedClient = client;
+    client.on('connect', () => {
+      state.sharedStatus = 'online';
+      updateSharedStatusUi();
+      client.subscribe(SHARED_DISPLAY_TOPIC, { qos: 1 });
+      if (state.sharedPending) {
+        client.publish(SHARED_DISPLAY_TOPIC, JSON.stringify(state.sharedPending), { qos: 1, retain: true });
+        state.sharedPending = null;
+      }
+    });
+    client.on('message', (topic, packet) => {
+      if (topic !== SHARED_DISPLAY_TOPIC) return;
+      try { receiveSharedDisplay(JSON.parse(packet.toString())); } catch {}
+    });
+    client.on('close', () => {
+      state.sharedStatus = 'offline';
+      updateSharedStatusUi();
+    });
+    client.on('error', () => {
+      state.sharedStatus = 'offline';
+      updateSharedStatusUi();
+    });
+  } catch {
+    state.sharedStatus = 'offline';
+    updateSharedStatusUi();
+  }
+}
 function publishDisplay(payload) {
-  const message = { ...payload, updatedAt: Date.now() };
+  const message = { ...payload, updatedAt: Date.now(), sourceId: state.sharedClientId };
   saveStored('bible-display-state', message);
   getDisplayChannel()?.postMessage(message);
+  publishSharedDisplay(message);
   if (parseHash().name === 'display') renderDisplayPayload(message);
+  else if (parseHash().name === 'home') refreshPreviewPanel();
 }
 function openDisplayWindow() {
   if (state.displayWindow && !state.displayWindow.closed) {
     return state.displayWindow;
   }
-  const url = `${location.origin}${location.pathname}#/display`;
+  const url = displayLink();
   const win = window.open(url, 'BibleSecondScreen', 'popup=yes,width=1280,height=720');
   if (!win) {
     showToast('Popup blocked. Allow popups, then press Open second screen again.');
@@ -229,6 +306,8 @@ async function sendRefsToDisplay(refs, { remember = true } = {}) {
     showToast('Verse not found');
     return;
   }
+  state.currentRefs = normalized;
+  saveStored('bible-current-refs', normalized);
   publishDisplay({ type: 'verses', items });
   if (remember) recordRecent(normalized);
   showToast(items.length === 1 ? 'Verse sent to second screen' : 'Verses sent to second screen');
@@ -238,30 +317,151 @@ function clearSecondScreen() {
   showToast('Second screen cleared');
 }
 
+function validPickerRef(ref) {
+  const meta = bookMeta(ref?.book);
+  if (!meta) return null;
+  const chapter = clamp(Number(ref.chapter) || 1, 1, meta.chapterCount);
+  const verse = clamp(Number(ref.verse) || 1, 1, meta.verseCounts[chapter - 1]);
+  return { book: meta.id, chapter, verse };
+}
+function normalizePicker() {
+  state.picker = validPickerRef(state.picker) || { book: 43, chapter: 3, verse: 16 };
+  return state.picker;
+}
+function savePicker() {
+  saveStored('bible-passage-picker', normalizePicker());
+}
+function displayItems() {
+  return readDisplayState().items || [];
+}
+function summarizeText(text, limit = 150) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  return clean.length > limit ? `${clean.slice(0, limit - 1)}…` : clean;
+}
+function inferDisplayRef() {
+  const stored = Array.isArray(state.currentRefs) ? validPickerRef(state.currentRefs[0]) : null;
+  if (stored) return stored;
+  const first = displayItems()[0];
+  if (first) return validPickerRef({ book: first.book, chapter: first.chapter, verse: first.start });
+  return normalizePicker();
+}
+function adjacentVerseRef(ref, delta) {
+  const start = validPickerRef(ref);
+  if (!start) return null;
+  let { book, chapter, verse } = start;
+  if (delta > 0) {
+    const meta = bookMeta(book);
+    if (verse < meta.verseCounts[chapter - 1]) verse += 1;
+    else if (chapter < meta.chapterCount) { chapter += 1; verse = 1; }
+    else if (book < state.books.length) {
+      const next = bookMeta(book + 1);
+      book = next.id; chapter = 1; verse = 1;
+    } else return null;
+  } else {
+    if (verse > 1) verse -= 1;
+    else if (chapter > 1) {
+      chapter -= 1;
+      verse = bookMeta(book).verseCounts[chapter - 1];
+    } else if (book > 1) {
+      const previous = bookMeta(book - 1);
+      book = previous.id;
+      chapter = previous.chapterCount;
+      verse = previous.verseCounts[chapter - 1];
+    } else return null;
+  }
+  return { book, chapter, verse };
+}
+function previewPanelHtml() {
+  const items = displayItems();
+  const first = items[0];
+  const title = items.length === 1 ? first.reference : items.length ? `${items.length} passages on screen` : 'Live preview';
+  const body = !items.length
+    ? '<p class="preview-empty">Nothing is on the second screen yet.</p>'
+    : items.length === 1
+      ? `<p class="preview-reference">${escapeHtml(first.reference)}</p><p class="preview-text">${escapeHtml(summarizeText(first.telugu, 145))}</p><p class="preview-subtext">${escapeHtml(summarizeText(first.english, 115))}</p>`
+      : `<div class="preview-list">${items.map(item => `<span>${escapeHtml(item.reference)}</span>`).join('')}</div>`;
+  return `
+    <aside class="preview-panel" data-preview-panel>
+      <div class="panel-heading"><span>${escapeHtml(title)}</span><small>2nd screen</small></div>
+      <div class="preview-box">${body}</div>
+      <div class="preview-actions">
+        <button class="icon-text-button" type="button" data-action="display-prev" aria-label="Previous verse">‹ Prev</button>
+        <button class="icon-text-button" type="button" data-action="display-next" aria-label="Next verse">Next ›</button>
+      </div>
+      <div class="preview-actions main-actions">
+        <button class="button compact-primary" type="button" data-action="open-display">Open 2nd screen</button>
+        <button class="button secondary-light" type="button" data-action="clear-display">Clear</button>
+      </div>
+    </aside>`;
+}
+function refreshPreviewPanel() {
+  const panel = document.querySelector('[data-preview-panel]');
+  if (panel) panel.outerHTML = previewPanelHtml();
+}
+function stepDisplayVerse(delta) {
+  const target = adjacentVerseRef(inferDisplayRef(), delta);
+  if (!target) {
+    showToast(delta > 0 ? 'Already at the last verse' : 'Already at the first verse');
+    return;
+  }
+  state.picker = target;
+  savePicker();
+  sendRefsToDisplay([target]);
+  if (parseHash().name === 'home') renderHome();
+}
+
 function parseHash() {
   const hash = location.hash.replace(/^#\/?/, '');
   const parts = hash.split('/').filter(Boolean);
   return { name: parts[0] || 'home', parts };
 }
 
+function displayLink() {
+  return `${location.origin}${location.pathname}#/display`;
+}
+function goHomeSection(sectionId = null) {
+  state.menuOpen = false;
+  if (parseHash().name !== 'home') location.hash = '#/';
+  else renderHome();
+  if (sectionId) setTimeout(() => document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+}
+function menuHtml() {
+  return `
+    <div class="menu-layer ${state.menuOpen ? 'open' : ''}" aria-hidden="${state.menuOpen ? 'false' : 'true'}">
+      <button class="menu-backdrop" type="button" data-action="menu-close" aria-label="Close menu"></button>
+      <aside class="menu-panel" aria-label="Bible menu">
+        <div class="menu-title"><span class="brand-icon small">✝</span><div><strong>Bible</strong><small>Projection controls</small></div></div>
+        <button class="menu-item primary-menu-item" type="button" data-action="open-display"><span>Open 2nd screen</span><small>projector window</small></button>
+        <button class="menu-item" type="button" data-action="copy-display-link"><span>Copy display link</span><small>use on any device</small></button>
+        <button class="menu-item" type="button" data-action="clear-display"><span>Clear display</span><small>white screen</small></button>
+        <button class="menu-item" type="button" data-action="goto-home"><span>Operator home</span><small>fast verse picker</small></button>
+        <button class="menu-item" type="button" data-action="goto-shortcuts"><span>Shortcut verses</span><small>add or edit</small></button>
+        <div class="menu-status"><span data-sync-status data-state="${state.sharedStatus}">${sharedStatusLabel()}</span></div>
+      </aside>
+    </div>`;
+}
 function pageShell(content, searchValue = '') {
   return `
     <header class="topbar">
-      <a class="brand" href="#/" aria-label="Bible home">
-        <span class="brand-icon">✝</span>
-        <span class="brand-text"><span>Bible</span><small>English • తెలుగు</small></span>
-      </a>
+      <div class="top-left">
+        <button class="hamburger ${state.menuOpen ? 'active' : ''}" type="button" data-action="menu-toggle" aria-label="Open menu" aria-expanded="${state.menuOpen ? 'true' : 'false'}"><span></span><span></span><span></span></button>
+        <a class="brand" href="#/" aria-label="Bible home">
+          <span class="brand-icon">✝</span>
+          <span class="brand-text"><span>Bible</span><small>English • తెలుగు</small></span>
+        </a>
+      </div>
       <form class="search-form" role="search" aria-label="Bible search">
         <span class="search-icon">⌕</span>
         <input type="search" name="q" value="${escapeAttr(searchValue)}" autocomplete="off" enterkeyhint="search"
-          placeholder="John 3:16, కీర్తనల గ్రంథము 23:1, or search a word" aria-label="Reference or word search">
+          placeholder="John 3:16, కీర్తనల గ్రంథము 23:1, or search" aria-label="Reference or word search">
         <button class="search-submit" type="submit">Open</button>
       </form>
       <div class="top-actions">
-        <a class="pill-control" href="#/" title="All books">Books</a>
+        <span class="sync-pill" data-sync-status data-state="${state.sharedStatus}">${sharedStatusLabel()}</span>
         <button class="pill-control hide-small" type="button" data-action="font-reset" title="Reset reading size">Aa</button>
       </div>
     </header>
+    ${menuHtml()}
     <main class="page">${content}</main>`;
 }
 
@@ -297,7 +497,6 @@ function renderDisplayPayload(payload) {
         </div>
         <div class="waiting-mark">✝</div>
         <h1>Bible</h1>
-        <p>Waiting for verses from the operator screen…</p>
       </main>`;
     return;
   }
@@ -332,54 +531,125 @@ function shortcutsSectionHtml() {
         <span>${escapeHtml(shortcutReferenceText(shortcut))}</span>
       </button>
       <div class="shortcut-actions">
-        <button type="button" data-shortcut-edit="${escapeAttr(shortcut.id)}">Edit</button>
-        <button type="button" data-shortcut-delete="${escapeAttr(shortcut.id)}">Delete</button>
+        <button type="button" data-shortcut-edit="${escapeAttr(shortcut.id)}" aria-label="Edit ${escapeAttr(shortcut.label || 'shortcut')}">Edit</button>
+        <button type="button" data-shortcut-delete="${escapeAttr(shortcut.id)}" aria-label="Delete ${escapeAttr(shortcut.label || 'shortcut')}">Delete</button>
       </div>
     </div>`).join('');
   return `
-    <section class="library-section" id="shortcuts">
-      <div class="section-head">
-        <div class="section-title"><h2>Shortcut verses</h2><p>Save frequent verses and send them to the display instantly.</p></div>
-        <button class="button compact-primary" type="button" data-action="shortcut-add">+ Add shortcut</button>
+    <section class="library-section compact-section" id="shortcuts">
+      <div class="section-head slim">
+        <div class="section-title"><h2>Shortcuts</h2><p>One tap sends saved verses.</p></div>
+        <button class="button compact-primary" type="button" data-action="shortcut-add">+ Add</button>
       </div>
-      <div class="shortcut-grid">${cards || '<div class="empty-state small-empty">No shortcuts yet. Add John 3:16, Psalm 23:1, or any verse you use often.</div>'}</div>
+      <div class="shortcut-grid">${cards || '<div class="empty-state small-empty">No shortcuts yet. Add the verses your church uses often.</div>'}</div>
     </section>`;
 }
 function recentsSectionHtml() {
-  const cards = state.recents.map(entry => `
+  const cards = state.recents.slice(0, 8).map(entry => `
     <button class="recent-card" type="button" data-recent-open="${escapeAttr(entry.id)}">
       <strong>${escapeHtml(entry.label || 'Recent verses')}</strong>
-      <span>${new Date(entry.openedAt || Date.now()).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
+      <span>${new Date(entry.openedAt || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
     </button>`).join('');
   return `
-    <section class="library-section" id="recent">
-      <div class="section-head">
-        <div class="section-title"><h2>Recent open verses</h2><p>Quickly show a passage again for another service or viewer.</p></div>
-        ${state.recents.length ? '<button class="pill-control" type="button" data-action="clear-recents">Clear</button>' : ''}
+    <section class="library-section compact-section" id="recent">
+      <div class="section-head slim">
+        <div class="section-title"><h2>Recent</h2><p>Recently shown passages.</p></div>
+        ${state.recents.length ? '<button class="pill-control small-pill" type="button" data-action="clear-recents">Clear</button>' : ''}
       </div>
-      <div class="recent-grid">${cards || '<div class="empty-state small-empty">Verses you display will appear here.</div>'}</div>
+      <div class="recent-grid">${cards || '<div class="empty-state small-empty">Displayed verses appear here.</div>'}</div>
     </section>`;
+}
+
+function optionsHtml(values, selected, labeler = value => value) {
+  return values.map(value => `<option value="${escapeAttr(value)}" ${Number(value) === Number(selected) ? 'selected' : ''}>${escapeHtml(labeler(value))}</option>`).join('');
+}
+function modalPickerRef(modal) {
+  return validPickerRef(modal.picker) || validPickerRef((modal.draftRefs || [])[0]) || normalizePicker();
 }
 function shortcutModalHtml() {
   if (!state.shortcutModal) return '';
   const modal = state.shortcutModal;
+  modal.draftRefs = normalizeRefs(modal.draftRefs || []);
+  const picker = modalPickerRef(modal);
+  modal.picker = picker;
+  const meta = bookMeta(picker.book);
+  const chapters = Array.from({ length: meta.chapterCount }, (_, index) => index + 1);
+  const verseCount = meta.verseCounts[picker.chapter - 1];
+  const verses = Array.from({ length: verseCount }, (_, index) => index + 1);
+  const chips = modal.draftRefs.map((ref, index) => `
+    <span class="selected-passage"><strong>${escapeHtml(formatRef(ref))}</strong><button type="button" data-shortcut-remove="${index}" aria-label="Remove ${escapeAttr(formatRef(ref))}">×</button></span>`).join('');
   return `
     <div class="modal-backdrop" data-modal-backdrop>
       <form class="shortcut-modal" data-shortcut-form aria-label="Shortcut verse editor">
         <div class="modal-head"><h2>${modal.id ? 'Edit shortcut' : 'Add shortcut'}</h2><button type="button" data-action="shortcut-close" aria-label="Close">×</button></div>
-        <label>Shortcut name
+        <label class="field-label">Shortcut name
           <input name="label" value="${escapeAttr(modal.label || '')}" placeholder="Sunday opening verse" autocomplete="off">
         </label>
-        <label>Verse reference(s)
-          <textarea name="refs" rows="4" required placeholder="John 3:16&#10;or John 3:16; John 3:17; Psalm 23:1">${escapeHtml(modal.refsText || '')}</textarea>
-        </label>
-        <p class="modal-help">Use one reference per line, or separate references with semicolons. Multiple verses will be shown together.</p>
+        <div class="guided-picker" aria-label="Choose Bible passage">
+          <label class="field-label">Bible book
+            <select data-shortcut-picker-book>${optionsHtml(state.books.map(book => book.id), picker.book, id => { const book = bookMeta(id); return `${book.english} • ${book.telugu}`; })}</select>
+          </label>
+          <div class="picker-select-row">
+            <label class="field-label">Chapter
+              <select data-shortcut-picker-chapter>${optionsHtml(chapters, picker.chapter)}</select>
+            </label>
+            <label class="field-label">Verse
+              <select data-shortcut-picker-verse>${optionsHtml(verses, picker.verse)}</select>
+            </label>
+          </div>
+          <button class="button secondary-light add-passage-button" type="button" data-action="shortcut-add-passage">+ Add this verse</button>
+        </div>
+        <div class="selected-passages ${modal.draftRefs.length ? '' : 'empty'}">${chips || '<span>No verses selected yet.</span>'}</div>
+        <p class="modal-help">Choose the book, chapter, and verse — no typing needed. Add one or more verses, then save.</p>
         <div class="modal-actions">
           <button class="button secondary-light" type="button" data-action="shortcut-close">Cancel</button>
           <button class="button compact-primary" type="submit">${modal.id ? 'Save changes' : 'Add shortcut'}</button>
         </div>
       </form>
     </div>`;
+}
+
+function passagePickerHtml() {
+  const ref = normalizePicker();
+  const meta = bookMeta(ref.book);
+  const chapterButtons = Array.from({ length: meta.chapterCount }, (_, index) => {
+    const chapter = index + 1;
+    return `<button type="button" class="number-tile ${chapter === ref.chapter ? 'active' : ''}" data-picker-chapter="${chapter}">${chapter}</button>`;
+  }).join('');
+  const verseCount = meta.verseCounts[ref.chapter - 1];
+  const verseButtons = Array.from({ length: verseCount }, (_, index) => {
+    const verse = index + 1;
+    return `<button type="button" class="number-tile verse-tile ${verse === ref.verse ? 'active' : ''}" data-picker-verse="${verse}">${verse}</button>`;
+  }).join('');
+  return `
+    <section class="passage-panel">
+      <div class="panel-heading passage-heading"><span>Fast verse picker</span><small>${escapeHtml(formatRef(ref))}</small></div>
+      <label class="field-label book-picker-label">Bible book
+        <select data-picker-book>${optionsHtml(state.books.map(book => book.id), ref.book, id => { const book = bookMeta(id); return `${book.english} • ${book.telugu}`; })}</select>
+      </label>
+      <div class="picker-block">
+        <div class="picker-label"><span>Chapter</span><strong>${ref.chapter}</strong></div>
+        <div class="number-grid chapter-numbers">${chapterButtons}</div>
+      </div>
+      <div class="picker-block">
+        <div class="picker-label"><span>Verse</span><strong>${ref.verse}</strong></div>
+        <div class="number-grid verse-numbers">${verseButtons}</div>
+      </div>
+      <div class="picker-footer">
+        <span>Select a verse number — the second screen updates automatically.</span>
+        <a href="${readHref(ref.book, ref.chapter)}">Read chapter</a>
+      </div>
+    </section>`;
+}
+function quickAccessHtml() {
+  const quick = popularVerses.map(item => `<a class="quick-link compact-quick" data-open-verse data-ref="${item.book}/${item.chapter}/${item.verse}" href="${verseHref(item.book, item.chapter, item.verse)}">
+      <span>${escapeHtml(item.label)}</span><small>${escapeHtml(item.note)}</small>
+    </a>`).join('');
+  return `
+    <aside class="quick-card modern-side-card">
+      <div class="panel-heading"><span>Quick verses</span><small>frequent</small></div>
+      <div class="quick-list compact-list">${quick}</div>
+    </aside>`;
 }
 function renderHome() {
   document.title = 'Bible | English Telugu';
@@ -389,36 +659,20 @@ function renderHome() {
       <span class="book-names"><strong>${escapeHtml(book.english)}</strong><span>${escapeHtml(book.telugu)}</span></span>
       <span class="book-meta">${book.chapterCount} ch. <span class="chevron">›</span></span>
     </a>`).join('');
-  const quick = popularVerses.map(item => `<a class="quick-link" data-open-verse data-ref="${item.book}/${item.chapter}/${item.verse}" href="${verseHref(item.book, item.chapter, item.verse)}">
-      <span>${escapeHtml(item.label)}<br><small>${escapeHtml(item.note)}</small></span><span>›</span>
-    </a>`).join('');
   app.innerHTML = pageShell(`
-    <section class="hero">
-      <div class="hero-panel">
-        <p class="eyebrow">Church projection made simple</p>
-        <h1>Bible</h1>
-        <p class="hero-copy">Operate from this screen while verses automatically appear on your second screen or projector. Select one verse or mark several verses to display together.</p>
-        <div class="hero-actions">
-          <button class="button primary" type="button" data-action="open-display">Open second screen</button>
-          <button class="button secondary-light" type="button" data-action="clear-display">Clear display</button>
-          <a class="button text-button" href="#books" data-scroll-books>Browse books</a>
-        </div>
+    <div class="operator-layout">
+      <div class="operator-primary">
+        ${passagePickerHtml()}
+        ${shortcutsSectionHtml()}
+        ${recentsSectionHtml()}
       </div>
-      <aside class="quick-card operator-card">
-        <h2>Operator setup</h2>
-        <ol class="setup-steps">
-          <li>Open the second screen once.</li>
-          <li>Move that window to the projector and press <strong>Full</strong>.</li>
-          <li>Click verses here; the display updates automatically.</li>
-        </ol>
-        <h2 class="quick-heading">Quick verses</h2>
-        <div class="quick-list compact-list">${quick}</div>
-      </aside>
-    </section>
-    ${shortcutsSectionHtml()}
-    ${recentsSectionHtml()}
-    <section id="books" class="library-section">
-      <div class="section-head">
+      <div class="operator-sidebar">
+        ${previewPanelHtml()}
+        ${quickAccessHtml()}
+      </div>
+    </div>
+    <section id="books" class="library-section books-section">
+      <div class="section-head slim">
         <div class="section-title"><h2>Books of the Bible</h2><p>66 books in English and Telugu</p></div>
         <div class="testament-tabs" role="group" aria-label="Testament filter">
           ${['all', 'old', 'new'].map(filter => `<button type="button" class="${state.testamentFilter === filter ? 'active' : ''}" data-testament="${filter}">${filter === 'all' ? 'All' : filter === 'old' ? teluguUi.old : teluguUi.new}</button>`).join('')}
@@ -775,27 +1029,37 @@ function shortcutRefsText(shortcut) {
   return (shortcut.refs || []).map(formatRef).join('; ');
 }
 function openShortcutEditor(shortcut = null) {
-  state.shortcutModal = shortcut ? {
-    id: shortcut.id,
-    label: shortcut.label || '',
-    refsText: shortcutRefsText(shortcut),
-  } : { id: null, label: '', refsText: '' };
+  const refs = normalizeRefs(shortcut?.refs || []);
+  state.shortcutModal = {
+    id: shortcut?.id || null,
+    label: shortcut?.label || '',
+    draftRefs: refs,
+    picker: validPickerRef(refs[0]) || { ...normalizePicker() },
+  };
   renderHome();
   setTimeout(() => document.querySelector('.shortcut-modal input')?.focus(), 0);
+}
+function captureShortcutModalLabel() {
+  const input = document.querySelector('[data-shortcut-form] input[name="label"]');
+  if (state.shortcutModal && input) state.shortcutModal.label = input.value;
 }
 function handleShortcutSubmit(form) {
   const data = new FormData(form);
   const label = String(data.get('label') || '').trim();
-  const refsText = String(data.get('refs') || '').trim();
-  const { refs, invalid } = parseReferenceList(refsText);
-  if (!refs.length || invalid.length) {
-    showToast(invalid.length ? `Cannot understand: ${invalid[0]}` : 'Add at least one valid verse reference');
+  const modal = state.shortcutModal || {};
+  let refs = normalizeRefs(modal.draftRefs || []);
+  if (!refs.length) {
+    const picker = validPickerRef(modal.picker);
+    if (picker) refs = [picker];
+  }
+  if (!refs.length) {
+    showToast('Choose at least one verse');
     return;
   }
   const normalized = normalizeRefs(refs);
   const defaultLabel = normalized.map(formatRef).join(' • ');
-  if (state.shortcutModal?.id) {
-    const existing = state.shortcuts.find(shortcut => shortcut.id === state.shortcutModal.id);
+  if (modal.id) {
+    const existing = state.shortcuts.find(shortcut => shortcut.id === modal.id);
     if (existing) {
       existing.label = label || defaultLabel;
       existing.refs = normalized;
@@ -829,11 +1093,43 @@ function bindEvents() {
       return;
     }
 
+    const pickerChapter = event.target.closest('[data-picker-chapter]');
+    if (pickerChapter) {
+      state.picker = { ...normalizePicker(), chapter: Number(pickerChapter.dataset.pickerChapter), verse: 1 };
+      savePicker();
+      renderHome();
+      return;
+    }
+    const pickerVerse = event.target.closest('[data-picker-verse]');
+    if (pickerVerse) {
+      state.picker = { ...normalizePicker(), verse: Number(pickerVerse.dataset.pickerVerse) };
+      savePicker();
+      renderHome();
+      sendRefsToDisplay([state.picker]);
+      return;
+    }
+    const addShortcutPassage = event.target.closest('[data-action="shortcut-add-passage"]');
+    if (addShortcutPassage && state.shortcutModal) {
+      captureShortcutModalLabel();
+      const ref = validPickerRef(state.shortcutModal.picker);
+      if (ref) {
+        state.shortcutModal.draftRefs = normalizeRefs([...(state.shortcutModal.draftRefs || []), ref]);
+        renderHome();
+      }
+      return;
+    }
+    const removeShortcutPassage = event.target.closest('[data-shortcut-remove]');
+    if (removeShortcutPassage && state.shortcutModal) {
+      captureShortcutModalLabel();
+      state.shortcutModal.draftRefs = (state.shortcutModal.draftRefs || []).filter((_, index) => index !== Number(removeShortcutPassage.dataset.shortcutRemove));
+      renderHome();
+      return;
+    }
+
     const shortcutOpen = event.target.closest('[data-shortcut-open]');
     if (shortcutOpen) {
       const shortcut = state.shortcuts.find(item => item.id === shortcutOpen.dataset.shortcutOpen);
       if (shortcut) {
-        openDisplayWindow();
         sendRefsToDisplay(shortcut.refs || []);
       }
       return;
@@ -859,7 +1155,6 @@ function bindEvents() {
     if (recentOpen) {
       const entry = state.recents.find(item => item.id === recentOpen.dataset.recentOpen);
       if (entry) {
-        openDisplayWindow();
         sendRefsToDisplay(entry.refs || [], { remember: false });
       }
       return;
@@ -875,7 +1170,6 @@ function bindEvents() {
         if (match) ref = { book: Number(match[1]), chapter: Number(match[2]), verse: Number(match[3]) };
       }
       if (ref) {
-        openDisplayWindow();
         sendRefsToDisplay([ref]);
       }
       return;
@@ -920,10 +1214,25 @@ function bindEvents() {
       localStorage.setItem('bible-reader-scale', 1);
       applyReaderScale();
       showToast('Reading size reset');
-    } else if (type === 'open-display') openDisplayWindow();
+    } else if (type === 'menu-toggle') {
+      state.menuOpen = !state.menuOpen;
+      route();
+    } else if (type === 'menu-close') {
+      state.menuOpen = false;
+      route();
+    } else if (type === 'goto-home') goHomeSection();
+    else if (type === 'goto-shortcuts') goHomeSection('shortcuts');
+    else if (type === 'copy-display-link') {
+      navigator.clipboard?.writeText(displayLink()).then(() => showToast('Display link copied'));
+    } else if (type === 'display-prev') stepDisplayVerse(-1);
+    else if (type === 'display-next') stepDisplayVerse(1);
+    else if (type === 'open-display') {
+      openDisplayWindow();
+      state.menuOpen = false;
+      route();
+    }
     else if (type === 'clear-display') clearSecondScreen();
     else if (type === 'show-selected') {
-      openDisplayWindow();
       sendRefsToDisplay([...state.selectedRefs.values()]);
       clearVerseSelection();
     } else if (type === 'clear-selected') clearVerseSelection();
@@ -947,6 +1256,43 @@ function bindEvents() {
     }
     const select = event.target.closest('[data-chapter-select]');
     if (select) location.hash = readHref(Number(select.dataset.chapterSelect), Number(select.value)).slice(1);
+
+    const pickerBook = event.target.closest('[data-picker-book]');
+    if (pickerBook) {
+      state.picker = { book: Number(pickerBook.value), chapter: 1, verse: 1 };
+      savePicker();
+      renderHome();
+      return;
+    }
+    const shortcutBook = event.target.closest('[data-shortcut-picker-book]');
+    if (shortcutBook && state.shortcutModal) {
+      captureShortcutModalLabel();
+      state.shortcutModal.picker = { book: Number(shortcutBook.value), chapter: 1, verse: 1 };
+      if (state.shortcutModal.id && (state.shortcutModal.draftRefs || []).length === 1) state.shortcutModal.draftRefs = [state.shortcutModal.picker];
+      renderHome();
+      return;
+    }
+    const shortcutChapter = event.target.closest('[data-shortcut-picker-chapter]');
+    if (shortcutChapter && state.shortcutModal) {
+      captureShortcutModalLabel();
+      state.shortcutModal.picker = { ...modalPickerRef(state.shortcutModal), chapter: Number(shortcutChapter.value), verse: 1 };
+      if (state.shortcutModal.id && (state.shortcutModal.draftRefs || []).length === 1) state.shortcutModal.draftRefs = [state.shortcutModal.picker];
+      renderHome();
+      return;
+    }
+    const shortcutVerse = event.target.closest('[data-shortcut-picker-verse]');
+    if (shortcutVerse && state.shortcutModal) {
+      captureShortcutModalLabel();
+      state.shortcutModal.picker = { ...modalPickerRef(state.shortcutModal), verse: Number(shortcutVerse.value) };
+      if (state.shortcutModal.id && (state.shortcutModal.draftRefs || []).length === 1) state.shortcutModal.draftRefs = [state.shortcutModal.picker];
+      renderHome();
+    }
+  });
+
+  document.addEventListener('input', event => {
+    if (event.target.matches('[data-shortcut-form] input[name="label"]') && state.shortcutModal) {
+      state.shortcutModal.label = event.target.value;
+    }
   });
 
   document.addEventListener('submit', event => {
@@ -964,7 +1310,6 @@ function bindEvents() {
     const direct = parseReference(query);
     if (direct) {
       if (direct.type === 'verse') {
-        openDisplayWindow();
         sendRefsToDisplay([direct]);
       } else {
         location.hash = direct.type === 'book' ? bookHref(direct.book).slice(1) : readHref(direct.book, direct.chapter).slice(1);
@@ -1000,7 +1345,10 @@ function bindEvents() {
   });
 
   window.addEventListener('storage', event => {
-    if (event.key === 'bible-display-state' && parseHash().name === 'display') renderDisplayPayload(readDisplayState());
+    if (event.key === 'bible-display-state') {
+      if (parseHash().name === 'display') renderDisplayPayload(readDisplayState());
+      else if (parseHash().name === 'home') refreshPreviewPanel();
+    }
   });
   window.addEventListener('hashchange', route);
   getDisplayChannel();
@@ -1009,6 +1357,7 @@ function bindEvents() {
 async function init() {
   applyReaderScale();
   bindEvents();
+  connectSharedDisplay();
   try {
     await loadBooks();
     await route();

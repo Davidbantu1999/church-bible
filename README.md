@@ -4,15 +4,17 @@ A fast English–Telugu Bible projection app for church use.
 
 ## Features
 
-- Operator screen and automatic second-screen/projector display
+- Fast book, chapter, and verse number picker
+- Operator screen with live preview and previous/next verse controls
+- Automatic second-screen/projector display updates without reopening the window
+- Shared display state across devices using a secure WebSocket MQTT broker, with same-browser local fallback
 - White projection background with black English and Telugu text
-- Click any verse to send it to the display
 - Mark multiple verses and show them together
-- Add, edit, and delete shortcut verses
+- Guided add, edit, and delete shortcut verses using Bible book/chapter/verse pickers
 - Recent verses for quick reuse
 - Full Bible book/chapter navigation and keyword/reference search
 - Responsive desktop, tablet, and mobile layouts
-- Installable browser app manifest; no build step or external runtime dependency
+- Installable browser app manifest; no build step
 
 ## Public deployment
 
@@ -32,9 +34,11 @@ Open `http://localhost:4173`.
 
 ## Operation
 
-1. Open the app and press **Open second screen**.
+1. Open the app and press **Open 2nd screen** in the preview panel or hamburger menu.
 2. Move the new window to the projector or second monitor and press **Full** in that window.
-3. Keep the main window on the operator screen. Clicking verses, shortcuts, or recent items updates the projector window automatically.
+3. Choose a book, chapter, and verse number. The second screen updates automatically; clicking verses, shortcuts, or recent items does not reopen the window.
+4. Use **Prev** and **Next** beside the live preview to move through verses on the second screen.
+5. To display on another device, copy the display link from the hamburger menu and open it there. Devices share the same display state when online.
 
 Browsers do not allow a web page to force a window onto a particular monitor or enter fullscreen without a user action. The app requests second-screen placement where the browser supports it; positioning and fullscreening once is a one-time setup step.
 
@@ -43,3 +47,6 @@ Browsers do not allow a web page to force a window onto a particular monitor or 
 - English: King James Version, public domain.
 - Telugu: Free Bibles India, Creative Commons Attribution-ShareAlike 4.0. Original work available at http://www.freebiblesindia.in.
 - Telugu source license: `data/telugu-license.txt`.
+- MQTT.js browser client: MIT license, `mqtt-license.txt`.
+
+Shared projection uses a public MQTT broker as a lightweight transport. The retained message contains only scripture reference/text display state; do not use this app for private or sensitive content.
