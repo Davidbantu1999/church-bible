@@ -42,7 +42,7 @@ class BibleHandler(SimpleHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(data)))
-        self.send_header('Cache-Control', 'no-cache' if ext in {'.html', '.json'} else 'public, max-age=3600')
+        self.send_header('Cache-Control', 'no-cache' if ext in {'.html', '.css', '.js', '.json'} else 'public, max-age=3600')
         self.end_headers()
         import io
         return io.BytesIO(data)
@@ -52,5 +52,5 @@ class BibleHandler(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     server = ThreadingHTTPServer(('0.0.0.0', PORT), BibleHandler)
-    print(f'Bilingual Bible listening on {PORT}', flush=True)
+    print(f'Bible app listening on {PORT}', flush=True)
     server.serve_forever()
