@@ -42,6 +42,7 @@ const state = {
   sharedClientId: `bible-${Math.random().toString(36).slice(2, 10)}`,
 };
 let photoSlideTimer = null;
+let photoSlideTimerKey = '';
 
 function loadStored(key, fallback) {
   try {
@@ -418,7 +419,7 @@ function receiveSharedChurchSettings(message) {
   if (!message || !message.settings) return;
   state.receivedChurchSettings = true;
   if (message.sourceId === state.sharedClientId) return;
-  if (Number(message.updatedAt || 0) < libraryUpdatedAt('bible-church-settings')) return;
+  if (Number(message.updatedAt || 0) <= libraryUpdatedAt('bible-church-settings')) return;
   saveChurchSettingsLocal(message.settings, Number(message.updatedAt || Date.now()));
   const routeName = parseHash().name;
   if (routeName === 'settings') renderSettings();
@@ -437,7 +438,7 @@ function receiveSharedLibrary(kind, message) {
   const [storageKey, saveLocal] = config;
   state.receivedSharedLibraries[kind] = true;
   if (message.sourceId === state.sharedClientId) return;
-  if (Number(message.updatedAt || 0) < libraryUpdatedAt(storageKey)) return;
+  if (Number(message.updatedAt || 0) <= libraryUpdatedAt(storageKey)) return;
   saveLocal(message.items, Number(message.updatedAt || Date.now()));
   const routeName = parseHash().name;
   if (routeName === 'display' && kind === 'photos' && readDisplayState().type === 'photos') renderDisplayPayload(readDisplayState());
@@ -910,6 +911,7 @@ function renderDisplayPayload(payload) {
   if (payload?.type !== 'photos' && photoSlideTimer) {
     clearTimeout(photoSlideTimer);
     photoSlideTimer = null;
+    photoSlideTimerKey = '';
   }
   if (payload?.type === 'photos') {
     const photos = resolvePayloadPhotos(payload);
@@ -934,12 +936,22 @@ function renderDisplayPayload(payload) {
         </div>
       </main>`;
     if (payload.autoSlides && photos.length > 1) {
-      clearTimeout(photoSlideTimer);
       const duration = Math.max(3000, Number(payload.slideDuration) || 7000);
-      photoSlideTimer = setTimeout(() => {
-        if (parseHash().name !== 'display') return;
-        renderDisplayPayload({ ...payload, photoIndex: (index + 1) % photos.length });
-      }, duration);
+      const slideKey = JSON.stringify([photos.map(item => item.id || item.name), index, duration, Number(payload.updatedAt || 0)]);
+      if (photoSlideTimerKey !== slideKey) {
+        clearTimeout(photoSlideTimer);
+        photoSlideTimerKey = slideKey;
+        photoSlideTimer = setTimeout(() => {
+          photoSlideTimer = null;
+          photoSlideTimerKey = '';
+          if (parseHash().name !== 'display') return;
+          renderDisplayPayload({ ...payload, photoIndex: (index + 1) % photos.length });
+        }, duration);
+      }
+    } else {
+      clearTimeout(photoSlideTimer);
+      photoSlideTimer = null;
+      photoSlideTimerKey = '';
     }
     return;
   }
