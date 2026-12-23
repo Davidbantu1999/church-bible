@@ -1143,6 +1143,7 @@ function localStorageBytes() {
 }
 async function renderSettings() {
   document.title = 'Settings | Bible';
+  const appBytes = localStorageBytes();
   let usage = 0;
   let quota = 0;
   try {
@@ -1150,9 +1151,9 @@ async function renderSettings() {
     usage = Number(estimate.usage) || 0;
     quota = Number(estimate.quota) || 0;
   } catch {}
+  usage = Math.max(usage, appBytes);
   const available = Math.max(0, quota - usage);
   const percent = quota ? Math.min(100, Math.round((usage / quota) * 100)) : 0;
-  const appBytes = localStorageBytes();
   app.innerHTML = pageShell(`
     <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Settings</span></nav></div>
     <section class="settings-panel themed-panel">
