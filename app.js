@@ -996,11 +996,12 @@ function renderDisplayPayload(payload) {
         ${projectionBrandingHtml()}
         <div class="projection-content projection-song-content">
           <article class="projection-item projection-song-item">
-            <div class="projection-item-ref projection-song-title">${escapeHtml(song.title || 'Song')} <span>${escapeHtml(songCategory(song))}</span></div>
+            <div class="projection-item-ref projection-song-title"><strong>${escapeHtml(song.title || 'Song')}</strong><span>${escapeHtml(songCategory(song))}</span></div>
             ${sectionCards}
           </article>
         </div>
       </main>`;
+    requestAnimationFrame(fitProjectionSongLayout);
     return;
   }
   if (payload?.type === 'notes') {
@@ -1381,8 +1382,14 @@ function songModalHtml() {
           </label>
         </div>
         <div class="song-parts-list" data-song-parts>${parts}</div>
+        <div class="song-quick-part-row" aria-label="Quick add song part">
+          <span>Quick add</span>
+          <button type="button" data-action="song-quick-part" data-part-label="Chorus">+ Chorus</button>
+          <button type="button" data-action="song-quick-part" data-part-label="Verse">+ Verse</button>
+          <button type="button" data-action="song-quick-part" data-part-label="Bridge">+ Bridge</button>
+        </div>
         <button class="button secondary-light add-passage-button" type="button" data-action="song-add-part">+ Add lyrics part</button>
-        <p class="modal-help">Add lyrics part by part — for example Chorus, Verse 1, Verse 2, or Bridge.</p>
+        <p class="modal-help">Edit each box separately — for example Chorus, Verse 1, Verse 2, or Bridge.</p>
         <div class="modal-actions">
           <button class="button secondary-light" type="button" data-action="song-close">Cancel</button>
           <button class="button compact-primary" type="submit">${modal.id ? 'Save changes' : 'Add song'}</button>
@@ -1507,7 +1514,7 @@ function songCardHtml(song) {
       </div>
       <div class="song-parts-preview">${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}</div>
       <div class="song-actions">
-        <button type="button" data-song-edit="${escapeAttr(song.id)}">Edit</button>
+        <button type="button" data-song-edit="${escapeAttr(song.id)}">Edit parts</button>
         <button type="button" data-song-delete="${escapeAttr(song.id)}">Delete</button>
       </div>
     </article>`;
@@ -1598,6 +1605,7 @@ function songsResultsHtml() {
 }
 function renderSongs() {
   document.title = 'Songs | Bible';
+  const previousModalScroll = state.songModal?.open ? (document.querySelector('.modal-backdrop .shortcut-modal')?.scrollTop || 0) : 0;
   const matching = filteredSongs();
   const teluguSongs = matching.filter(song => songLanguage(song) === 'telugu');
   const englishSongs = matching.filter(song => songLanguage(song) === 'english');
@@ -1642,6 +1650,10 @@ function renderSongs() {
       <div class="songs-sidebar">${previewPanelHtml()}</div>
     </div>
     ${songModalHtml()}`);
+  if (previousModalScroll) {
+    const modal = document.querySelector('.modal-backdrop .shortcut-modal');
+    if (modal) modal.scrollTop = previousModalScroll;
+  }
 }
 
 
@@ -2010,6 +2022,17 @@ function projectionThemes() {
 }
 function projectionThemeClass() {
   return `projection-theme-${normalizeChurchSettings().theme}`;
+}
+function fitProjectionSongLayout() {
+  const screen = document.querySelector('.projection-song-screen');
+  if (!screen) return;
+  const computed = getComputedStyle(screen);
+  if (!screen.dataset.baseSongTop) screen.dataset.baseSongTop = String(parseFloat(computed.paddingTop) || 0);
+  const base = Number(screen.dataset.baseSongTop) || 0;
+  const brand = screen.querySelector('.projection-brand');
+  const needed = brand ? Math.ceil(brand.getBoundingClientRect().bottom + 24) : 0;
+  if (needed > base) screen.style.setProperty('--song-top-space', `${needed}px`);
+  else screen.style.removeProperty('--song-top-space');
 }
 function projectionBrandingHtml(waiting = false) {
   const church = normalizeChurchSettings();
@@ -3019,6 +3042,15 @@ function bindEvents() {
       const count = (state.songModal?.sections || []).length;
       state.songModal.sections.push({ id: makeId(), label: count ? `Verse ${count}` : 'Chorus', lyrics: '' });
       renderSongs();
+    } else if (type === 'song-quick-part') {
+      captureSongModal();
+      let label = action.dataset.partLabel || 'Verse';
+      if (label === 'Verse') {
+        const verseCount = (state.songModal.sections || []).filter(section => /^verse\b/i.test(section.label || '')).length;
+        label = `Verse ${verseCount + 1}`;
+      }
+      state.songModal.sections.push({ id: makeId(), label, lyrics: '' });
+      renderSongs();
     } else if (type === 'song-remove-part') {
       captureSongModal();
       const part = action.closest('[data-song-part]');
@@ -3241,6 +3273,9 @@ function bindEvents() {
       if (parseHash().name === 'display') renderDisplayPayload(readDisplayState());
       else if (document.querySelector('[data-preview-panel]')) refreshPreviewPanel();
     }
+  });
+  window.addEventListener('resize', () => {
+    if (document.querySelector('.projection-song-screen')) requestAnimationFrame(fitProjectionSongLayout);
   });
   window.addEventListener('hashchange', route);
   getDisplayChannel();
