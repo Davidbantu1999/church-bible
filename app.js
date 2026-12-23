@@ -14,6 +14,8 @@ const state = {
   shortcuts: loadStored('bible-shortcuts', []),
   noteModal: null,
   notes: loadStored('bible-notes', []),
+  songModal: null,
+  songs: loadStored('bible-songs', []),
   selectedNotes: new Set(),
   recents: loadStored('bible-recent-verses', []),
   bookBrowse: loadStored('bible-book-browse', {}),
@@ -25,7 +27,7 @@ const state = {
   sharedClient: null,
   sharedStatus: 'offline',
   sharedPending: {},
-  receivedSharedLibraries: { shortcuts: false, notes: false, recents: false },
+  receivedSharedLibraries: { shortcuts: false, notes: false, recents: false, songs: false },
   sharedClientId: `bible-${Math.random().toString(36).slice(2, 10)}`,
 };
 
@@ -114,6 +116,7 @@ const SHARED_DISPLAY_TOPIC = SHARED_TOPIC_ROOT;
 const SHARED_SHORTCUTS_TOPIC = `${SHARED_TOPIC_ROOT}/shortcuts`;
 const SHARED_NOTES_TOPIC = `${SHARED_TOPIC_ROOT}/notes`;
 const SHARED_RECENTS_TOPIC = `${SHARED_TOPIC_ROOT}/recents`;
+const SHARED_SONGS_TOPIC = `${SHARED_TOPIC_ROOT}/songs`;
 const SHARED_DISPLAY_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
 
 function sharedStatusLabel() {
@@ -131,7 +134,7 @@ function receiveSharedDisplay(message) {
   if (Number(message.updatedAt || 0) < Number(current.updatedAt || 0)) return;
   saveStored('bible-display-state', message);
   if (parseHash().name === 'display') renderDisplayPayload(message);
-  else if (parseHash().name === 'home') refreshPreviewPanel();
+  else if (document.querySelector('[data-preview-panel]')) refreshPreviewPanel();
 }
 function publishSharedMessage(topic, message, pendingKey) {
   if (!window.mqtt) return;
@@ -184,18 +187,35 @@ function publishRecents() {
     sourceId: state.sharedClientId,
   }, 'recents');
 }
+function saveSongsLocal(items, updatedAt = Date.now()) {
+  state.songs = items;
+  saveStored('bible-songs', items);
+  localStorage.setItem('bible-songs-updated-at', String(updatedAt));
+}
+function publishSongs() {
+  publishSharedMessage(SHARED_SONGS_TOPIC, {
+    items: state.songs,
+    updatedAt: libraryUpdatedAt('bible-songs'),
+    sourceId: state.sharedClientId,
+  }, 'songs');
+}
 function receiveSharedLibrary(kind, message) {
   if (!message || !Array.isArray(message.items)) return;
-  const isShortcuts = kind === 'shortcuts';
-  const isNotes = kind === 'notes';
-  const storageKey = isShortcuts ? 'bible-shortcuts' : isNotes ? 'bible-notes' : 'bible-recent-verses';
+  const config = {
+    shortcuts: ['bible-shortcuts', saveShortcutsLocal],
+    notes: ['bible-notes', saveNotesLocal],
+    recents: ['bible-recent-verses', saveRecentsLocal],
+    songs: ['bible-songs', saveSongsLocal],
+  }[kind];
+  if (!config) return;
+  const [storageKey, saveLocal] = config;
   state.receivedSharedLibraries[kind] = true;
   if (message.sourceId === state.sharedClientId) return;
   if (Number(message.updatedAt || 0) < libraryUpdatedAt(storageKey)) return;
-  if (isShortcuts) saveShortcutsLocal(message.items, Number(message.updatedAt || Date.now()));
-  else if (isNotes) saveNotesLocal(message.items, Number(message.updatedAt || Date.now()));
-  else saveRecentsLocal(message.items, Number(message.updatedAt || Date.now()));
-  if (parseHash().name === 'home' && !state.shortcutModal && !state.noteModal) renderHome();
+  saveLocal(message.items, Number(message.updatedAt || Date.now()));
+  const routeName = parseHash().name;
+  if (routeName === 'home' && !state.shortcutModal && !state.noteModal) renderHome();
+  else if (routeName === 'songs' && !state.songModal) renderSongs();
 }
 function seedSharedLibraries() {
   setTimeout(() => {
@@ -203,6 +223,7 @@ function seedSharedLibraries() {
     if (!state.receivedSharedLibraries.shortcuts) publishShortcuts();
     if (!state.receivedSharedLibraries.notes) publishNotes();
     if (!state.receivedSharedLibraries.recents) publishRecents();
+    if (!state.receivedSharedLibraries.songs) publishSongs();
   }, 5000);
 }
 function connectSharedDisplay() {
@@ -220,12 +241,12 @@ function connectSharedDisplay() {
     client.on('connect', () => {
       state.sharedStatus = 'online';
       updateSharedStatusUi();
-      [SHARED_DISPLAY_TOPIC, SHARED_SHORTCUTS_TOPIC, SHARED_NOTES_TOPIC, SHARED_RECENTS_TOPIC].forEach(topic => client.subscribe(topic, { qos: 1 }));
+      [SHARED_DISPLAY_TOPIC, SHARED_SHORTCUTS_TOPIC, SHARED_NOTES_TOPIC, SHARED_RECENTS_TOPIC, SHARED_SONGS_TOPIC].forEach(topic => client.subscribe(topic, { qos: 1 }));
       Object.values(state.sharedPending).forEach(pending => {
         client.publish(pending.topic, JSON.stringify(pending.message), { qos: 1, retain: true });
       });
       state.sharedPending = {};
-      state.receivedSharedLibraries = { shortcuts: false, notes: false, recents: false };
+      state.receivedSharedLibraries = { shortcuts: false, notes: false, recents: false, songs: false };
       seedSharedLibraries();
     });
     client.on('message', (topic, packet) => {
@@ -235,6 +256,7 @@ function connectSharedDisplay() {
         else if (topic === SHARED_SHORTCUTS_TOPIC) receiveSharedLibrary('shortcuts', message);
         else if (topic === SHARED_NOTES_TOPIC) receiveSharedLibrary('notes', message);
         else if (topic === SHARED_RECENTS_TOPIC) receiveSharedLibrary('recents', message);
+        else if (topic === SHARED_SONGS_TOPIC) receiveSharedLibrary('songs', message);
       } catch {}
     });
     client.on('close', () => {
@@ -257,7 +279,7 @@ function publishDisplay(payload) {
   getDisplayChannel()?.postMessage(message);
   publishSharedDisplay(message);
   if (parseHash().name === 'display') renderDisplayPayload(message);
-  else if (parseHash().name === 'home') refreshPreviewPanel();
+  else if (document.querySelector('[data-preview-panel]')) refreshPreviewPanel();
 }
 function openDisplayWindow() {
   if (state.displayWindow && !state.displayWindow.closed) {
@@ -466,10 +488,15 @@ function previewPanelHtml() {
   const payload = readDisplayState();
   const items = payload.items || [];
   const notes = payload.type === 'notes' && Array.isArray(payload.notes) ? payload.notes : [];
+  const song = payload.type === 'song' && payload.song ? payload.song : null;
   const first = items[0];
   let title = 'Live preview';
   let body = '<p class="preview-empty">Nothing is on the second screen yet.</p>';
-  if (notes.length) {
+  if (song) {
+    const sections = Array.isArray(song.sections) ? song.sections : [];
+    title = song.title || 'Song on screen';
+    body = `<p class="preview-reference">${escapeHtml(song.title || 'Song')}</p><p class="preview-text note-preview-text">${escapeHtml(summarizeText(sections.map(section => section.lyrics).join('\n'), 165))}</p><p class="preview-subtext">${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p>`;
+  } else if (notes.length) {
     title = notes.length === 1 ? 'Prayer note on screen' : `${notes.length} prayer notes on screen`;
     body = notes.length === 1
       ? `<p class="preview-reference">${escapeHtml(notes[0].names || 'Prayer note')}</p><p class="preview-text note-preview-text">${escapeHtml(summarizeText(notes[0].note, 170))}</p><p class="preview-subtext">${escapeHtml([formatNoteDate(notes[0].date), formatNoteTime(notes[0].time)].filter(Boolean).join(' • '))}</p>`
@@ -480,7 +507,7 @@ function previewPanelHtml() {
       ? `<p class="preview-reference">${escapeHtml(first.reference)}</p><p class="preview-text">${escapeHtml(summarizeText(first.telugu, 145))}</p><p class="preview-subtext">${escapeHtml(summarizeText(first.english, 115))}</p>`
       : `<div class="preview-list">${items.map(item => `<span>${escapeHtml(item.reference)}</span>`).join('')}</div>`;
   }
-  const verseControls = notes.length ? '' : `
+  const verseControls = (notes.length || song) ? '' : `
       <div class="preview-actions">
         <button class="icon-text-button" type="button" data-action="display-prev" aria-label="Previous verse">‹ Prev</button>
         <button class="icon-text-button" type="button" data-action="display-next" aria-label="Next verse">Next ›</button>
@@ -502,14 +529,16 @@ function refreshPreviewPanel() {
   if (panel) panel.outerHTML = previewPanelHtml();
 }
 function stepDisplayVerse(delta) {
-  const target = adjacentVerseRef(inferDisplayRef(), delta);
+  const current = inferDisplayRef();
+  const target = adjacentVerseRef(current, delta);
   if (!target) {
     showToast(delta > 0 ? 'Already at the last verse' : 'Already at the first verse');
     return;
   }
   state.picker = target;
   savePicker();
-  sendRefsToDisplay([target]);
+  const chapterChanged = current.book !== target.book || current.chapter !== target.chapter;
+  sendRefsToDisplay([target], { remember: chapterChanged });
   if (parseHash().name === 'home') renderHome();
 }
 
@@ -540,6 +569,8 @@ function menuHtml() {
         <button class="menu-item" type="button" data-action="goto-home"><span>Operator home</span><small>fast verse picker</small></button>
         <button class="menu-item" type="button" data-action="goto-shortcuts"><span>Shortcut verses</span><small>add or edit</small></button>
         <button class="menu-item" type="button" data-action="goto-notes"><span>Prayer notes</span><small>show on screen</small></button>
+        <button class="menu-item" type="button" data-action="goto-songs"><span>Songs</span><small>lyrics and projection</small></button>
+        <button class="menu-item" type="button" data-action="goto-settings"><span>Settings</span><small>storage details</small></button>
       </aside>
     </div>`;
 }
@@ -621,6 +652,34 @@ function projectionSizeClass(items) {
 function renderDisplayPayload(payload) {
   document.title = 'Bible Display';
   const items = payload?.items || [];
+  if (payload?.type === 'song') {
+    const song = payload.song || {};
+    const sections = Array.isArray(song.sections) ? song.sections.filter(section => section && section.lyrics) : [];
+    if (!sections.length) {
+      app.innerHTML = `<main class="projection-screen projection-waiting"><div class="waiting-mark">✝</div><h1>Bible</h1></main>`;
+      return;
+    }
+    const lyricsLength = sections.reduce((total, section) => total + String(section.lyrics || '').length, 0);
+    const density = lyricsLength < 650 ? 'song-large' : lyricsLength < 1400 ? 'song-medium' : 'song-compact';
+    const sectionCards = sections.map((section, index) => `
+      <section class="projection-song-section">
+        <h3>${escapeHtml(section.label || `Part ${index + 1}`)}</h3>
+        <p>${escapeHtml(section.lyrics || '')}</p>
+      </section>`).join('');
+    app.innerHTML = `
+      <main class="projection-screen projection-song-screen ${density}">
+        <div class="display-local-controls">
+          <button type="button" data-action="font-down" aria-label="Smaller text">A−</button>
+          <button type="button" data-action="font-up" aria-label="Larger text">A+</button>
+          <button type="button" data-action="toggle-fullscreen" aria-label="Fullscreen">Full</button>
+        </div>
+        <div class="projection-song-content">
+          <h2 class="projection-song-title">${escapeHtml(song.title || 'Song')}</h2>
+          ${sectionCards}
+        </div>
+      </main>`;
+    return;
+  }
   if (payload?.type === 'notes') {
     const notes = Array.isArray(payload.notes) ? payload.notes : [];
     if (!notes.length) {
@@ -723,7 +782,7 @@ function recentsSectionHtml() {
     <section class="library-section compact-section" id="recent">
       <div class="section-head slim">
         <div class="section-title"><h2>Recent</h2><p>Recently shown passages.</p></div>
-        ${state.recents.length ? '<button class="pill-control small-pill" type="button" data-action="clear-recents">Clear</button>' : ''}
+        ${state.recents.length ? `<div class="section-actions"><button class="pill-control small-pill" type="button" data-action="recents-show-all">Show all</button><button class="pill-control small-pill" type="button" data-action="clear-recents">Clear</button></div>` : ''}
       </div>
       <div class="recent-grid">${cards || '<div class="empty-state small-empty">Displayed verses appear here.</div>'}</div>
     </section>`;
@@ -903,6 +962,221 @@ function handleNoteSubmit(form) {
   showToast('Prayer note saved');
 }
 
+
+function normalizeSongSections(sections) {
+  return (Array.isArray(sections) ? sections : []).map((section, index) => ({
+    id: section?.id || makeId(),
+    label: String(section?.label || `Part ${index + 1}`).trim() || `Part ${index + 1}`,
+    lyrics: String(section?.lyrics || '').trim(),
+  })).filter(section => section.lyrics);
+}
+function songModalHtml() {
+  if (!state.songModal) return '';
+  const modal = state.songModal;
+  const sections = Array.isArray(modal.sections) && modal.sections.length ? modal.sections : [{ id: makeId(), label: 'Chorus', lyrics: '' }];
+  const parts = sections.map((section, index) => `
+    <div class="song-part-editor" data-song-part>
+      <div class="song-part-head">
+        <label class="field-label">Part name
+          <input name="partLabel" value="${escapeAttr(section.label || `Part ${index + 1}`)}" placeholder="Chorus, Verse 1, Bridge" autocomplete="off">
+        </label>
+        <button class="song-remove-part" type="button" data-action="song-remove-part" aria-label="Remove lyrics part">×</button>
+      </div>
+      <label class="field-label">Lyrics
+        <textarea name="partLyrics" rows="5" placeholder="Type this song part lyrics">${escapeHtml(section.lyrics || '')}</textarea>
+      </label>
+    </div>`).join('');
+  return `
+    <div class="modal-backdrop" data-song-modal-backdrop>
+      <form class="shortcut-modal song-modal" data-song-form aria-label="Song lyrics editor">
+        <div class="modal-head"><h2>${modal.id ? 'Edit song' : 'Add song'}</h2><button type="button" data-action="song-close" aria-label="Close">×</button></div>
+        <label class="field-label">Song name
+          <input name="title" required value="${escapeAttr(modal.title || '')}" placeholder="Song name" autocomplete="off">
+        </label>
+        <div class="song-parts-list" data-song-parts>${parts}</div>
+        <button class="button secondary-light add-passage-button" type="button" data-action="song-add-part">+ Add lyrics part</button>
+        <p class="modal-help">Add lyrics part by part — for example Chorus, Verse 1, Verse 2, or Bridge.</p>
+        <div class="modal-actions">
+          <button class="button secondary-light" type="button" data-action="song-close">Cancel</button>
+          <button class="button compact-primary" type="submit">${modal.id ? 'Save changes' : 'Add song'}</button>
+        </div>
+      </form>
+    </div>`;
+}
+function openSongEditor(song = null) {
+  state.songModal = song ? {
+    ...song,
+    sections: (song.sections || []).map(section => ({ ...section })),
+  } : {
+    id: null,
+    title: '',
+    sections: [{ id: makeId(), label: 'Chorus', lyrics: '' }],
+  };
+  renderSongs();
+  setTimeout(() => document.querySelector('[data-song-form] input[name="title"]')?.focus(), 0);
+}
+function captureSongModal() {
+  const form = document.querySelector('[data-song-form]');
+  if (!form || !state.songModal) return;
+  state.songModal.title = form.querySelector('input[name="title"]')?.value || '';
+  state.songModal.sections = [...form.querySelectorAll('[data-song-part]')].map((part, index) => ({
+    id: state.songModal.sections?.[index]?.id || makeId(),
+    label: part.querySelector('input[name="partLabel"]')?.value || `Part ${index + 1}`,
+    lyrics: part.querySelector('textarea[name="partLyrics"]')?.value || '',
+  }));
+}
+function songPartEditorHtml(section, index) {
+  return `
+    <div class="song-part-editor" data-song-part>
+      <div class="song-part-head">
+        <label class="field-label">Part name
+          <input name="partLabel" value="${escapeAttr(section.label || `Part ${index + 1}`)}" placeholder="Chorus, Verse 1, Bridge" autocomplete="off">
+        </label>
+        <button class="song-remove-part" type="button" data-action="song-remove-part" aria-label="Remove lyrics part">×</button>
+      </div>
+      <label class="field-label">Lyrics
+        <textarea name="partLyrics" rows="5" placeholder="Type this song part lyrics">${escapeHtml(section.lyrics || '')}</textarea>
+      </label>
+    </div>`;
+}
+function sendSongToDisplay(song, sectionId = null) {
+  const sections = normalizeSongSections(song?.sections).filter(section => !sectionId || section.id === sectionId);
+  if (!sections.length) {
+    showToast('Add lyrics before showing this song');
+    return;
+  }
+  publishDisplay({
+    type: 'song',
+    items: [],
+    song: {
+      id: song.id || makeId(),
+      title: String(song.title || 'Song').trim() || 'Song',
+      sections,
+    },
+  });
+  showToast(sectionId ? 'Song part sent to second screen' : 'Song sent to second screen');
+}
+function handleSongSubmit(form) {
+  const title = String(form.querySelector('input[name="title"]')?.value || '').trim();
+  const sections = [...form.querySelectorAll('[data-song-part]')].map((part, index) => ({
+    id: state.songModal?.sections?.[index]?.id || makeId(),
+    label: String(part.querySelector('input[name="partLabel"]')?.value || '').trim() || `Part ${index + 1}`,
+    lyrics: String(part.querySelector('textarea[name="partLyrics"]')?.value || '').trim(),
+  })).filter(section => section.lyrics);
+  if (!title) {
+    showToast('Add song name');
+    return;
+  }
+  if (!sections.length) {
+    showToast('Add at least one lyrics part');
+    return;
+  }
+  const song = {
+    id: state.songModal?.id || makeId(),
+    title,
+    sections,
+    updatedAt: Date.now(),
+  };
+  if (state.songModal?.id) {
+    const index = state.songs.findIndex(item => item.id === state.songModal.id);
+    if (index >= 0) state.songs[index] = song;
+    else state.songs.unshift(song);
+  } else {
+    state.songs.unshift(song);
+  }
+  saveSongsLocal(state.songs);
+  publishSongs();
+  state.songModal = null;
+  renderSongs();
+  showToast('Song saved');
+}
+function renderSongs() {
+  document.title = 'Songs | Bible';
+  const cards = state.songs.map(song => {
+    const sections = normalizeSongSections(song.sections);
+    const partRows = sections.map(section => `
+      <div class="song-part-row">
+        <div><strong>${escapeHtml(section.label)}</strong><span>${escapeHtml(summarizeText(section.lyrics, 82))}</span></div>
+        <button type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}">Show</button>
+      </div>`).join('');
+    return `
+      <article class="song-card">
+        <div class="song-card-head">
+          <div><h3>${escapeHtml(song.title || 'Song')}</h3><p>${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p></div>
+          <button class="song-show-button" type="button" data-song-show="${escapeAttr(song.id)}">Show</button>
+        </div>
+        <div class="song-parts-preview">${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}</div>
+        <div class="song-actions">
+          <button type="button" data-song-edit="${escapeAttr(song.id)}">Edit</button>
+          <button type="button" data-song-delete="${escapeAttr(song.id)}">Delete</button>
+        </div>
+      </article>`;
+  }).join('');
+  app.innerHTML = pageShell(`
+    <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Songs</span></nav></div>
+    <div class="songs-layout">
+      <section class="songs-panel themed-panel">
+        <div class="section-head slim">
+          <div class="section-title"><h2>Songs</h2><p>Add lyrics part by part and show them on screen 2.</p></div>
+          <button class="button compact-primary" type="button" data-action="song-add">+ Add song</button>
+        </div>
+        <div class="songs-grid">${cards || '<div class="empty-state small-empty">No songs yet. Add song names and lyrics parts.</div>'}</div>
+      </section>
+      <div class="songs-sidebar">${previewPanelHtml()}</div>
+    </div>
+    ${songModalHtml()}`);
+}
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value >= 1073741824) return `${(value / 1073741824).toFixed(2)} GB`;
+  if (value >= 1048576) return `${(value / 1048576).toFixed(1)} MB`;
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${Math.round(value)} B`;
+}
+function localStorageBytes() {
+  let total = 0;
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    total += String(key).length + String(localStorage.getItem(key) || '').length;
+  }
+  return total * 2;
+}
+async function renderSettings() {
+  document.title = 'Settings | Bible';
+  let usage = 0;
+  let quota = 0;
+  try {
+    const estimate = await navigator.storage?.estimate?.() || {};
+    usage = Number(estimate.usage) || 0;
+    quota = Number(estimate.quota) || 0;
+  } catch {}
+  const available = Math.max(0, quota - usage);
+  const percent = quota ? Math.min(100, Math.round((usage / quota) * 100)) : 0;
+  const appBytes = localStorageBytes();
+  app.innerHTML = pageShell(`
+    <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Settings</span></nav></div>
+    <section class="settings-panel themed-panel">
+      <div class="section-head slim">
+        <div class="section-title"><h2>Settings</h2><p>Storage and app information for this device.</p></div>
+      </div>
+      <div class="storage-grid">
+        <article class="storage-card wide-storage-card">
+          <span>Browser storage used</span>
+          <strong>${formatBytes(usage)}</strong>
+          <div class="storage-meter"><i style="width:${percent}%"></i></div>
+          <p>${percent}% used${quota ? ` of ${formatBytes(quota)}` : ''}</p>
+        </article>
+        <article class="storage-card">
+          <span>Storage available</span><strong>${quota ? formatBytes(available) : 'Not reported'}</strong><p>Available to this browser on this device.</p>
+        </article>
+        <article class="storage-card">
+          <span>Bible app data</span><strong>${formatBytes(appBytes)}</strong><p>Shortcuts, notes, songs, recents, and settings saved here.</p>
+        </article>
+      </div>
+      <div class="settings-note">Storage is device/browser specific. Songs, shortcuts, notes, and recents synchronize online, but each device also keeps its own local copy.</div>
+    </section>`);
+}
+
 function optionsHtml(values, selected, labeler = value => value) {
   return values.map(value => `<option value="${escapeAttr(value)}" ${Number(value) === Number(selected) ? 'selected' : ''}>${escapeHtml(labeler(value))}</option>`).join('');
 }
@@ -1042,12 +1316,13 @@ async function renderBook(bookId) {
   const verseCount = meta.verseCounts[selectedChapter - 1];
   const verseButtons = Array.from({ length: verseCount }, (_, index) => {
     const verse = index + 1;
-    return `<a class="number-tile verse-number-link" data-open-verse data-ref="${meta.id}/${selectedChapter}/${verse}" href="${verseHref(meta.id, selectedChapter, verse)}">${verse}</a>`;
+    return `<a class="number-tile verse-number-link" href="${verseHref(meta.id, selectedChapter, verse)}">${verse}</a>`;
   }).join('');
   app.innerHTML = pageShell(`
     <div class="crumb-row">
       <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Books</a><span>›</span><span>${escapeHtml(meta.english)}</span></nav>
     </div>
+    <div class="book-page-layout">
     <section class="book-browser-panel">
       <div class="book-browser-head">
         <div><h1>${escapeHtml(meta.english)}</h1><p>${escapeHtml(meta.telugu)}</p></div>
@@ -1061,14 +1336,16 @@ async function renderBook(bookId) {
         <div class="book-verse-picker">
           <div class="picker-label"><span>Verse numbers</span><strong>${verseCount}</strong></div>
           <div class="number-grid verse-numbers book-verse-numbers">${verseButtons}</div>
-          <p class="book-picker-help">Tap a verse number or press <strong>Show</strong> beside a verse to display only that verse. Use <strong>Show all</strong> to read the full chapter.</p>
+          <p class="book-picker-help">Tap a verse number to read it here. Press <strong>Show</strong> beside a verse to display only that verse on screen 2. Use <strong>Show all</strong> to read the full chapter.</p>
         </div>
       </div>
       <div class="inline-verses-section">
         <div class="picker-label"><span>Chapter ${selectedChapter} verses</span><strong>${rows.length}</strong></div>
         <div class="inline-verses-list">${inlineVerses || '<div class="empty-state small-empty">No verses found.</div>'}</div>
       </div>
-    </section>`);
+    </section>
+    <div class="book-preview-sidebar">${previewPanelHtml()}</div>
+    </div>`);
 }
 
 function verseTextHtml(row, mode = 'both') {
@@ -1343,6 +1620,8 @@ async function route() {
     else if (name === 'read') await renderRead(Number(parts[1]), Number(parts[2]));
     else if (name === 'verse') await renderVerse(Number(parts[1]), Number(parts[2]), Number(parts[3]));
     else if (name === 'search') await renderSearch(parts.slice(1).join('/'));
+    else if (name === 'songs') renderSongs();
+    else if (name === 'settings') await renderSettings();
     else renderHome();
     if (token === state.renderToken && name !== 'verse') window.scrollTo({ top: 0 });
   } catch (error) {
@@ -1487,6 +1766,11 @@ function bindEvents() {
       renderHome();
       return;
     }
+    if (event.target.matches('[data-song-modal-backdrop]')) {
+      state.songModal = null;
+      renderSongs();
+      return;
+    }
 
     const bookBrowseChapter = event.target.closest('[data-book-browse-chapter]');
     if (bookBrowseChapter) {
@@ -1588,6 +1872,37 @@ function bindEvents() {
       }
       return;
     }
+    const songPartShow = event.target.closest('[data-song-part-show]');
+    if (songPartShow) {
+      const [songId, sectionId] = songPartShow.dataset.songPartShow.split('/');
+      const song = state.songs.find(item => item.id === songId);
+      if (song) sendSongToDisplay(song, sectionId);
+      return;
+    }
+    const songShow = event.target.closest('[data-song-show]');
+    if (songShow) {
+      const song = state.songs.find(item => item.id === songShow.dataset.songShow);
+      if (song) sendSongToDisplay(song);
+      return;
+    }
+    const songEdit = event.target.closest('[data-song-edit]');
+    if (songEdit) {
+      const song = state.songs.find(item => item.id === songEdit.dataset.songEdit);
+      if (song) openSongEditor(song);
+      return;
+    }
+    const songDelete = event.target.closest('[data-song-delete]');
+    if (songDelete) {
+      const song = state.songs.find(item => item.id === songDelete.dataset.songDelete);
+      if (song && confirm(`Delete song “${song.title}”?`)) {
+        saveSongsLocal(state.songs.filter(item => item.id !== song.id));
+        publishSongs();
+        renderSongs();
+        showToast('Song deleted');
+      }
+      return;
+    }
+
     const recentOpen = event.target.closest('[data-recent-open]');
     if (recentOpen) {
       const entry = state.recents.find(item => item.id === recentOpen.dataset.recentOpen);
@@ -1660,6 +1975,15 @@ function bindEvents() {
     } else if (type === 'goto-home') goHomeSection();
     else if (type === 'goto-shortcuts') goHomeSection('shortcuts');
     else if (type === 'goto-notes') goHomeSection('notes');
+    else if (type === 'goto-songs') {
+      state.menuOpen = false;
+      if (parseHash().name === 'songs') renderSongs();
+      else location.hash = '#/songs';
+    } else if (type === 'goto-settings') {
+      state.menuOpen = false;
+      if (parseHash().name === 'settings') renderSettings();
+      else location.hash = '#/settings';
+    }
     else if (type === 'copy-display-link') {
       navigator.clipboard?.writeText(displayLink()).then(() => showToast('Display link copied'));
     } else if (type === 'display-prev') stepDisplayVerse(-1);
@@ -1676,6 +2000,24 @@ function bindEvents() {
     } else if (type === 'clear-selected') clearVerseSelection();
     else if (type === 'shortcut-add') openShortcutEditor();
     else if (type === 'note-add') openNoteEditor();
+    else if (type === 'song-add') openSongEditor();
+    else if (type === 'song-close') {
+      state.songModal = null;
+      renderSongs();
+    } else if (type === 'song-add-part') {
+      captureSongModal();
+      const count = (state.songModal?.sections || []).length;
+      state.songModal.sections.push({ id: makeId(), label: count ? `Verse ${count}` : 'Chorus', lyrics: '' });
+      renderSongs();
+    } else if (type === 'song-remove-part') {
+      captureSongModal();
+      const part = action.closest('[data-song-part]');
+      const parts = [...document.querySelectorAll('[data-song-part]')];
+      const index = parts.indexOf(part);
+      if (index >= 0) state.songModal.sections.splice(index, 1);
+      if (!state.songModal.sections.length) state.songModal.sections.push({ id: makeId(), label: 'Chorus', lyrics: '' });
+      renderSongs();
+    }
     else if (type === 'note-close') {
       state.noteModal = null;
       renderHome();
@@ -1685,6 +2027,10 @@ function bindEvents() {
     else if (type === 'shortcut-close') {
       state.shortcutModal = null;
       renderHome();
+    } else if (type === 'recents-show-all') {
+      const refs = normalizeRefs(state.recents.flatMap(entry => entry.refs || []));
+      if (refs.length) sendRefsToDisplay(refs, { remember: false });
+      else showToast('No recent verses yet');
     } else if (type === 'clear-recents') {
       saveRecentsLocal([]);
       publishRecents();
@@ -1748,6 +2094,12 @@ function bindEvents() {
   });
 
   document.addEventListener('submit', event => {
+    const songForm = event.target.closest('[data-song-form]');
+    if (songForm) {
+      event.preventDefault();
+      handleSongSubmit(songForm);
+      return;
+    }
     const noteForm = event.target.closest('[data-note-form]');
     if (noteForm) {
       event.preventDefault();
@@ -1806,7 +2158,7 @@ function bindEvents() {
   window.addEventListener('storage', event => {
     if (event.key === 'bible-display-state') {
       if (parseHash().name === 'display') renderDisplayPayload(readDisplayState());
-      else if (parseHash().name === 'home') refreshPreviewPanel();
+      else if (document.querySelector('[data-preview-panel]')) refreshPreviewPanel();
     }
   });
   window.addEventListener('hashchange', route);

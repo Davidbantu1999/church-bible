@@ -1077,3 +1077,234 @@ button.shortcut-main span {
   border-radius: 999px; background: #303030; color: #fff; font-weight: 900;
   text-transform: uppercase; letter-spacing: .035em;
 }
+
+/* Full-width themed workspace */
+.page {
+  width: calc(100% - 36px); max-width: none;
+  padding-top: 24px; padding-bottom: 70px;
+}
+.operator-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
+  gap: 22px;
+}
+.operator-primary, .operator-sidebar { gap: 22px; }
+.passage-panel, .preview-panel, .compact-section, .books-section, .themed-panel, .book-browser-panel {
+  border-radius: 20px;
+}
+.passage-panel, .preview-panel { padding: 19px; }
+.compact-section, .books-section, .themed-panel {
+  padding: 19px;
+  background: #f7f7f7;
+  border: 1px solid #dddddd;
+  box-shadow: 0 5px 18px rgba(0,0,0,.055);
+}
+.books-section { margin-top: 22px; }
+.section-head.slim {
+  margin-bottom: 16px; padding-bottom: 13px;
+  border-bottom: 1px solid #dedede;
+}
+.section-title h2 { font-size: 1.12rem; }
+.section-title p { color: #555; }
+
+/* Clear shortcut, recent, and note cards */
+.shortcut-grid {
+  grid-template-columns: repeat(auto-fill, minmax(325px, 1fr));
+  gap: 14px;
+}
+.shortcut-card {
+  min-height: 158px; padding: 14px; gap: 12px;
+  border: 1px solid #d6d6d6; border-radius: 17px; background: #fff;
+  box-shadow: 0 5px 16px rgba(0,0,0,.06);
+}
+.shortcut-card:hover { border-color: #303030; box-shadow: 0 10px 24px rgba(0,0,0,.09); }
+button.shortcut-main strong { display: block; font-size: 1rem; line-height: 1.25; }
+button.shortcut-main span {
+  min-height: 25px; margin-top: 7px; padding: 3px 9px; font-size: .69rem;
+}
+.shortcut-actions { align-items: flex-start; }
+.shortcut-actions button {
+  min-height: 33px; padding: 5px 10px; border-radius: 9px;
+  border: 1px solid #cfcfcf; background: #f8f8f8; font-weight: 900;
+}
+.shortcut-actions button:hover { background: #303030; color: #fff; border-color: #303030; }
+.shortcut-verse-list {
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 8px; max-height: 124px;
+}
+.shortcut-verse-box {
+  min-height: 57px; border-width: 2px; border-radius: 12px;
+  background: #f9f9f9;
+}
+.shortcut-verse-box strong { font-size: .84rem; }
+.recent-grid { grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 11px; }
+.recent-card {
+  height: auto; min-height: 72px; padding: 12px;
+  border-radius: 14px; background: #fff;
+}
+.recent-card strong { font-size: .9rem; white-space: normal; }
+.recent-card span { margin-top: 4px; }
+.notes-grid { grid-template-columns: repeat(auto-fill, minmax(285px, 1fr)); gap: 14px; }
+.note-card {
+  min-height: 236px; padding: 15px; border-radius: 17px;
+  border-color: #d6d6d6; box-shadow: 0 5px 16px rgba(0,0,0,.055);
+}
+.note-show-button, .note-actions button, .song-actions button {
+  border-radius: 10px;
+}
+.empty-state.small-empty {
+  grid-column: 1 / -1; border-radius: 14px; background: #fff;
+}
+
+/* Book page with side preview */
+.book-page-layout, .songs-layout {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
+  gap: 22px; align-items: start;
+}
+.book-preview-sidebar, .songs-sidebar { position: sticky; top: 76px; min-width: 0; }
+.book-browser-panel { padding: 20px; background: #f7f7f7; }
+.book-chapter-picker, .book-verse-picker, .inline-verse-row { border-radius: 15px; }
+.book-verse-picker .number-tile {
+  background: #fff; border-color: #d4d4d4;
+}
+.book-verse-picker .number-tile:hover {
+  background: #f1f1f1; color: #111; transform: none;
+}
+.inline-verses-section { margin-top: 20px; padding-top: 17px; }
+.inline-verses-list { gap: 11px; }
+
+/* Songs workspace */
+.songs-panel { min-width: 0; }
+.songs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.song-card {
+  padding: 15px; border: 1px solid #d6d6d6; border-radius: 17px; background: #fff;
+  box-shadow: 0 5px 16px rgba(0,0,0,.055); display: flex; flex-direction: column; gap: 12px;
+}
+.song-card:hover { border-color: #303030; box-shadow: 0 10px 24px rgba(0,0,0,.09); }
+.song-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.song-card-head h3 { margin: 0; font-size: 1.08rem; line-height: 1.25; }
+.song-card-head p { margin: 4px 0 0; color: #666; font-size: .8rem; font-weight: 750; }
+.song-show-button {
+  min-height: 38px; border: 0; border-radius: 10px; padding: 0 15px;
+  background: #303030; color: #fff; cursor: pointer; font-weight: 950;
+  box-shadow: 0 3px 9px rgba(0,0,0,.12);
+}
+.song-show-button:hover { background: #111; }
+.song-parts-preview { display: grid; gap: 8px; }
+.song-part-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 9px; border: 1px solid #e0e0e0; border-radius: 12px; background: #fafafa;
+}
+.song-part-row div { min-width: 0; display: grid; gap: 2px; }
+.song-part-row strong { font-size: .86rem; }
+.song-part-row span {
+  overflow: hidden; color: #666; font-size: .76rem; line-height: 1.3;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.song-part-row button {
+  min-height: 32px; border: 1px solid #303030; border-radius: 9px; padding: 0 10px;
+  background: #fff; color: #111; cursor: pointer; font-weight: 900;
+}
+.song-part-row button:hover { background: #303030; color: #fff; }
+.song-actions { display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid #e7e7e7; }
+.song-actions button {
+  flex: 1; min-height: 35px; border: 1px solid #d0d0d0; background: #fff;
+  cursor: pointer; font-weight: 900;
+}
+.song-actions button:hover { border-color: #303030; background: #303030; color: #fff; }
+.song-modal { width: min(760px, 100%); }
+.song-parts-list { display: grid; gap: 12px; }
+.song-part-editor {
+  display: grid; gap: 10px; padding: 12px; border: 1px solid #ddd; border-radius: 14px; background: #fafafa;
+}
+.song-part-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 9px; }
+.song-remove-part {
+  width: 42px; height: 48px; border: 1px solid #d0d0d0; border-radius: 11px;
+  background: #fff; cursor: pointer; font-size: 1.4rem; font-weight: 800;
+}
+.song-remove-part:hover { border-color: #303030; background: #303030; color: #fff; }
+.song-part-editor textarea { min-height: 116px; }
+
+/* Projected song lyrics */
+.projection-song-screen { align-items: center; }
+.projection-song-content {
+  width: min(1500px, 100%); max-height: calc(100vh - 64px); overflow: auto; scrollbar-width: none;
+  display: grid; align-content: center; gap: clamp(18px, 3.5vh, 36px); text-align: center;
+}
+.projection-song-content::-webkit-scrollbar { display: none; }
+.projection-song-title {
+  margin: 0 0 4px; color: #000; font-size: calc(clamp(2.3rem, 5.4vw, 5.6rem) * var(--reader-scale, 1));
+  line-height: 1.08; letter-spacing: -.035em;
+}
+.projection-song-section {
+  padding-top: clamp(15px, 3vh, 30px); border-top: 3px solid #242424;
+  display: grid; gap: clamp(9px, 1.8vh, 18px);
+}
+.projection-song-section h3 {
+  margin: 0; color: #333; text-transform: uppercase; letter-spacing: .08em;
+  font-size: calc(clamp(1.2rem, 2.6vw, 2.55rem) * var(--reader-scale, 1));
+}
+.projection-song-section p {
+  margin: 0; white-space: pre-line; overflow-wrap: anywhere; color: #000; font-weight: 750;
+  font-size: calc(clamp(2rem, 4.8vw, 5rem) * var(--reader-scale, 1)); line-height: 1.32;
+}
+.song-medium .projection-song-section p { font-size: calc(clamp(1.55rem, 3.7vw, 3.8rem) * var(--reader-scale, 1)); }
+.song-compact .projection-song-title { font-size: calc(clamp(1.8rem, 4vw, 4rem) * var(--reader-scale, 1)); }
+.song-compact .projection-song-section p { font-size: calc(clamp(1.2rem, 2.8vw, 2.8rem) * var(--reader-scale, 1)); }
+
+/* Settings storage */
+.settings-panel { max-width: none; }
+.storage-grid { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 14px; }
+.storage-card {
+  min-height: 150px; padding: 18px; border: 1px solid #d6d6d6; border-radius: 17px;
+  background: #fff; box-shadow: 0 5px 16px rgba(0,0,0,.055); display: grid; align-content: center; gap: 8px;
+}
+.storage-card span { color: #555; font-size: .78rem; font-weight: 950; letter-spacing: .06em; text-transform: uppercase; }
+.storage-card strong { color: #000; font-size: clamp(1.55rem, 3vw, 2.5rem); letter-spacing: -.03em; }
+.storage-card p { margin: 0; color: #666; font-size: .82rem; line-height: 1.4; }
+.storage-meter { height: 10px; overflow: hidden; border-radius: 999px; background: #e4e4e4; }
+.storage-meter i { display: block; height: 100%; border-radius: inherit; background: #303030; }
+.settings-note {
+  margin-top: 14px; padding: 12px 14px; border-left: 4px solid #303030; border-radius: 10px;
+  background: #fff; color: #555; font-size: .86rem; line-height: 1.45;
+}
+
+@media (min-width: 1500px) {
+  .page { width: calc(100% - 64px); }
+  .operator-layout { grid-template-columns: minmax(0, 1fr) 410px; gap: 26px; }
+  .book-page-layout, .songs-layout { grid-template-columns: minmax(0, 1fr) 410px; }
+}
+@media (max-width: 980px) {
+  .book-page-layout, .songs-layout { grid-template-columns: 1fr; }
+  .book-preview-sidebar, .songs-sidebar { position: static; order: -1; }
+  .storage-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+  .page { width: calc(100% - 22px); padding-top: 15px; }
+  .operator-primary, .operator-sidebar { gap: 12px; }
+  .passage-panel, .preview-panel, .compact-section, .books-section, .themed-panel, .book-browser-panel { padding: 12px; border-radius: 15px; }
+  .shortcut-grid, .notes-grid, .songs-grid { grid-template-columns: 1fr; }
+  .song-card-head { align-items: stretch; flex-direction: column; }
+  .song-show-button { width: 100%; }
+  .song-part-row { grid-template-columns: 1fr; }
+  .song-part-row button { width: 100%; }
+  .song-part-head { grid-template-columns: 1fr auto; }
+  .projection-song-content { max-height: calc(100vh - 35px); }
+  .projection-song-section p { font-size: calc(clamp(1.35rem, 7.6vw, 2.8rem) * var(--reader-scale, 1)); }
+  .storage-card { min-height: 0; }
+}
+button.shortcut-main span { justify-self: start; width: fit-content; }
+@media (max-width: 920px) {
+  .operator-layout { grid-template-columns: 1fr; }
+  .operator-sidebar { position: static; order: -1; }
+}
+.passage-panel, .compact-section, .books-section, .themed-panel, .book-browser-panel {
+  border-top: 4px solid #303030;
+}
+.note-mark {
+  border: 1px solid #d4d4d4; background: #fff; border-radius: 999px; padding: 4px 9px;
+}
+.note-card h3 { font-size: 1.08rem; letter-spacing: -.01em; }
+.note-address {
+  display: inline-flex; width: fit-content; padding: 4px 8px; border-radius: 999px;
+  background: #f1f1f1; color: #333; font-weight: 750;
+}
