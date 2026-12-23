@@ -1014,7 +1014,7 @@ function renderDisplayPayload(payload) {
       <article class="projection-note-card">
         <h2>${escapeHtml(note.names || 'Prayer note')}</h2>
         <p>${escapeHtml(note.note || '')}</p>
-        ${noteScheduleHtml(note)}
+        ${projectionNoteScheduleHtml(note)}
         ${note.address ? `<div class="projection-note-address">${escapeHtml(note.address)}</div>` : ''}
       </article>`).join('');
     app.innerHTML = `
@@ -1169,6 +1169,12 @@ function noteScheduleHtml(note) {
   if (note.date) parts.push(`<span class="note-date"><small>Date</small><strong>${escapeHtml(formatNoteDate(note.date))}</strong></span>`);
   if (note.time) parts.push(`<span class="note-time"><small>Time</small><strong>${escapeHtml(formatNoteTime(note.time))}</strong></span>`);
   return parts.length ? `<div class="note-schedule">${parts.join('')}</div>` : '';
+}
+function projectionNoteScheduleHtml(note) {
+  const parts = [];
+  if (note.date) parts.push(escapeHtml(formatNoteDate(note.date)));
+  if (note.time) parts.push(escapeHtml(formatNoteTime(note.time)));
+  return parts.length ? `<div class="projection-note-schedule">${parts.join('<span aria-hidden="true">•</span>')}</div>` : '';
 }
 function notesSectionHtml() {
   const activeIds = new Set(state.notes.map(note => note.id));
