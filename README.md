@@ -57,4 +57,4 @@ Browsers do not allow a web page to force a window onto a particular monitor or 
 - Telugu source license: `data/telugu-license.txt`.
 - MQTT.js browser client: MIT license, `mqtt-license.txt`.
 
-Shared projection uses a public MQTT broker as a lightweight transport. The retained message contains only scripture reference/text display state; do not use this app for private or sensitive content.
+Shared projection uses a public MQTT broker as a lightweight transport. Retained synchronization messages can include display state, shortcuts, prayer notes, songs, and recents; do not use this app for private or sensitive content.
