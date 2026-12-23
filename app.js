@@ -4,6 +4,7 @@ const toast = document.getElementById('toast');
 const state = {
   books: [],
   bookCache: new Map(),
+  bookData: new Map(),
   allBooksPromise: null,
   languageMode: localStorage.getItem('bible-language-mode') || 'both',
   readerScale: Number(localStorage.getItem('bible-reader-scale') || 1),
@@ -99,7 +100,10 @@ async function loadBooks() {
 async function loadBook(id) {
   id = Number(id);
   if (!state.bookCache.has(id)) {
-    state.bookCache.set(id, fetchJson(`data/book-${id}.json?v=20251222`));
+    state.bookCache.set(id, fetchJson(`data/book-${id}.json?v=20251222`).then(data => {
+      state.bookData.set(id, data);
+      return data;
+    }));
   }
   return state.bookCache.get(id);
 }
@@ -402,10 +406,14 @@ function normalizeChurchSettings(value = state.church) {
     theme: themes.includes(value?.theme) ? value.theme : 'classic',
   };
 }
+function applyAppTheme() {
+  document.documentElement.dataset.appTheme = normalizeChurchSettings().theme || 'classic';
+}
 function saveChurchSettingsLocal(value, updatedAt = Date.now()) {
   state.church = normalizeChurchSettings(value);
   saveStored('bible-church-settings', state.church);
   localStorage.setItem('bible-church-settings-updated-at', String(updatedAt));
+  applyAppTheme();
 }
 function publishChurchSettings() {
   publishSharedMessage(SHARED_CHURCH_TOPIC, {
@@ -806,10 +814,10 @@ function menuHtml() {
       <button class="menu-backdrop" type="button" data-action="menu-close" aria-label="Close menu"></button>
       <aside class="menu-panel" aria-label="Bible menu">
         <div class="menu-title"><span class="brand-icon small">✝</span><div><strong>Bible</strong><small>Projection controls</small></div></div>
+        <button class="menu-item" type="button" data-action="goto-home"><span>Home</span><small>fast verse picker</small></button>
         <button class="menu-item primary-menu-item" type="button" data-action="open-display"><span>Open 2nd screen</span><small>projector window</small></button>
         <button class="menu-item" type="button" data-action="copy-display-link"><span>Copy display link</span><small>use on any device</small></button>
         <button class="menu-item" type="button" data-action="clear-display"><span>Clear display</span><small>white screen</small></button>
-        <button class="menu-item" type="button" data-action="goto-home"><span>Operator home</span><small>fast verse picker</small></button>
         <button class="menu-item" type="button" data-action="goto-shortcuts"><span>Shortcut verses</span><small>add or edit</small></button>
         <button class="menu-item" type="button" data-action="goto-notes"><span>Prayer notes</span><small>show on screen</small></button>
         <button class="menu-item" type="button" data-action="goto-songs"><span>Songs</span><small>lyrics and projection</small></button>
@@ -963,11 +971,12 @@ function renderDisplayPayload(payload) {
       return;
     }
     const lyricsLength = sections.reduce((total, section) => total + String(section.lyrics || '').length, 0);
-    const density = lyricsLength < 650 ? 'song-large' : lyricsLength < 1400 ? 'song-medium' : 'song-compact';
+    const density = lyricsLength < 650 ? 'size-large' : lyricsLength < 1400 ? 'size-medium' : lyricsLength < 2400 ? 'size-compact' : 'size-dense';
+    const lyricClass = songLanguage(song) === 'telugu' ? 'projection-te' : 'projection-en';
     const sectionCards = sections.map((section, index) => `
       <section class="projection-song-section">
         <h3>${escapeHtml(section.label || `Part ${index + 1}`)}</h3>
-        <p>${escapeHtml(section.lyrics || '')}</p>
+        <p class="${lyricClass}">${escapeHtml(section.lyrics || '')}</p>
       </section>`).join('');
     app.innerHTML = `
       <main class="projection-screen projection-song-screen ${density} ${themeClass}">
@@ -977,9 +986,11 @@ function renderDisplayPayload(payload) {
           <button type="button" data-action="toggle-fullscreen" aria-label="Fullscreen">Full</button>
         </div>
         ${projectionBrandingHtml()}
-        <div class="projection-song-content">
-          <h2 class="projection-song-title">${escapeHtml(song.title || 'Song')}</h2>
-          ${sectionCards}
+        <div class="projection-content projection-song-content">
+          <article class="projection-item projection-song-item">
+            <div class="projection-item-ref projection-song-title">${escapeHtml(song.title || 'Song')} <span>${escapeHtml(songCategory(song))}</span></div>
+            ${sectionCards}
+          </article>
         </div>
       </main>`;
     return;
@@ -1045,19 +1056,46 @@ function renderDisplay() {
 function shortcutReferenceText(shortcut) {
   return (shortcut.refs || []).map(formatRef).join('  •  ');
 }
+function verseRowForRef(ref) {
+  const book = state.bookData.get(Number(ref.book));
+  const row = (book?.chapters?.[Number(ref.chapter) - 1] || []).find(item => Number(ref.verse) >= item[0] && Number(ref.verse) <= item[1]);
+  return row || null;
+}
+function shortcutVerseTextHtml(ref) {
+  const row = verseRowForRef(ref);
+  if (!row) return '<span class="shortcut-verse-loading">Loading verse…</span>';
+  const [, , english, telugu] = row;
+  return `<span class="shortcut-verse-text te">${escapeHtml(summarizeText(telugu, 170))}</span><span class="shortcut-verse-text en">${escapeHtml(summarizeText(english, 150))}</span>`;
+}
+function updateShortcutVerseTexts() {
+  document.querySelectorAll('.shortcut-verse-box[data-ref]').forEach(button => {
+    const ref = parseRefKey(button.dataset.ref);
+    if (!ref || !state.bookData.has(Number(ref.book))) return;
+    button.innerHTML = `<strong>${escapeHtml(formatRef(ref))}</strong>${shortcutVerseTextHtml(ref)}`;
+  });
+}
+function preloadShortcutBooks() {
+  const ids = [...new Set(state.shortcuts.flatMap(shortcut => normalizeRefs(shortcut.refs || []).map(ref => Number(ref.book))).filter(Boolean))];
+  const missing = ids.filter(id => !state.bookData.has(id));
+  if (!missing.length) return;
+  Promise.all(missing.map(id => loadBook(id))).then(() => {
+    if (parseHash().name === 'home') updateShortcutVerseTexts();
+  }).catch(() => {});
+}
 function shortcutsSectionHtml() {
   const cards = state.shortcuts.map(shortcut => {
     const refs = normalizeRefs(shortcut.refs || []);
     const verseButtons = refs.map(ref => `
-      <button class="shortcut-verse-box" type="button" data-shortcut-verse="${escapeAttr(shortcut.id)}" data-ref="${escapeAttr(refKey(ref))}" title="Show only ${escapeAttr(formatRef(ref))}">
-        <strong>${escapeHtml(formatRef(ref))}</strong><span>Show</span>
+      <button class="shortcut-verse-box" type="button" data-shortcut-verse="${escapeAttr(shortcut.id)}" data-ref="${escapeAttr(refKey(ref))}" title="Project ${escapeAttr(formatRef(ref))}">
+        <strong>${escapeHtml(formatRef(ref))}</strong>
+        ${shortcutVerseTextHtml(ref)}
       </button>`).join('');
     return `
     <article class="shortcut-card">
       <div class="shortcut-card-head">
-        <button class="shortcut-main" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}" title="Show all verses in this shortcut">
+        <button class="shortcut-main" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}" title="Project all verses in this shortcut">
           <strong>${escapeHtml(shortcut.label || shortcutReferenceText(shortcut))}</strong>
-          <span>${refs.length > 1 ? `Show all ${refs.length} verses` : 'Show verse'}</span>
+          <span>${refs.length} verse${refs.length === 1 ? '' : 's'}</span>
         </button>
         <div class="shortcut-actions">
           <button type="button" data-shortcut-edit="${escapeAttr(shortcut.id)}" aria-label="Edit ${escapeAttr(shortcut.label || 'shortcut')}">Edit</button>
@@ -1070,7 +1108,7 @@ function shortcutsSectionHtml() {
   return `
     <section class="library-section compact-section" id="shortcuts">
       <div class="section-head slim">
-        <div class="section-title"><h2>Shortcuts</h2><p>Tap one verse box or show the full shortcut.</p></div>
+        <div class="section-title"><h2>Shortcuts</h2><p>Tap a verse card to project it, or the title for all verses.</p></div>
         <button class="button compact-primary" type="button" data-action="shortcut-add">+ Add</button>
       </div>
       <div class="shortcut-grid">${cards || '<div class="empty-state small-empty">No shortcuts yet. Add the verses your church uses often.</div>'}</div>
@@ -1119,8 +1157,8 @@ function formatNoteTime(value) {
 }
 function noteScheduleHtml(note) {
   const parts = [];
-  if (note.date) parts.push(`<span>${escapeHtml(formatNoteDate(note.date))}</span>`);
-  if (note.time) parts.push(`<span>${escapeHtml(formatNoteTime(note.time))}</span>`);
+  if (note.date) parts.push(`<span class="note-date"><small>Date</small><strong>${escapeHtml(formatNoteDate(note.date))}</strong></span>`);
+  if (note.time) parts.push(`<span class="note-time"><small>Time</small><strong>${escapeHtml(formatNoteTime(note.time))}</strong></span>`);
   return parts.length ? `<div class="note-schedule">${parts.join('')}</div>` : '';
 }
 function notesSectionHtml() {
@@ -1541,6 +1579,15 @@ async function handleSongImportFile(file) {
     showToast('Could not read song JSON');
   }
 }
+function songsResultsHtml() {
+  const matching = filteredSongs();
+  const teluguSongs = matching.filter(song => songLanguage(song) === 'telugu');
+  const englishSongs = matching.filter(song => songLanguage(song) === 'english');
+  return `<div class="songs-language-columns">
+    ${songsLanguageSection('telugu', teluguSongs)}
+    ${songsLanguageSection('english', englishSongs)}
+  </div>`;
+}
 function renderSongs() {
   document.title = 'Songs | Bible';
   const matching = filteredSongs();
@@ -1582,10 +1629,7 @@ function renderSongs() {
           <div class="song-strip-title"><h3>BROWSE BY CATEGORY</h3></div>
           <div class="category-filter-row">${categoryButtons}</div>
         </section>
-        <div class="songs-language-columns">
-          ${songsLanguageSection('telugu', teluguSongs)}
-          ${songsLanguageSection('english', englishSongs)}
-        </div>
+        <div data-song-results>${songsResultsHtml()}</div>
       </section>
       <div class="songs-sidebar">${previewPanelHtml()}</div>
     </div>
@@ -1973,7 +2017,6 @@ async function renderSettings() {
   } catch {}
   usage = Math.max(usage, appBytes);
   const firebaseStatus = firebaseBackend.disabled ? 'Local/MQTT fallback' : firebaseBackend.ready ? 'Firebase connected' : 'Connecting';
-  const available = Math.max(0, quota - usage);
   const percent = quota ? Math.min(100, Math.round((usage / quota) * 100)) : 0;
   app.innerHTML = pageShell(`
     <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Settings</span></nav></div>
@@ -1995,7 +2038,7 @@ async function renderSettings() {
           </div>
         </section>
         <section class="theme-picker-card">
-          <div class="settings-subhead"><h3>Screen 2 theme</h3><p>Changes only the projection screen; this operator page stays the same.</p></div>
+          <div class="settings-subhead"><h3>App and screen 2 theme</h3><p>One theme colors the whole app and the projection screen.</p></div>
           <div class="theme-choice-grid">${projectionThemes().map(theme => `
             <button type="button" class="theme-choice ${normalizeChurchSettings().theme === theme.id ? 'active' : ''}" data-projection-theme="${theme.id}">
               <span class="theme-swatch" style="background:linear-gradient(135deg,${theme.colors[0]} 0 48%,${theme.colors[1]} 48% 68%,${theme.colors[2]} 68%)"></span>
@@ -2009,9 +2052,6 @@ async function renderSettings() {
           <strong>${formatBytes(usage)}</strong>
           <div class="storage-meter"><i style="width:${percent}%"></i></div>
           <p>${percent}% used${quota ? ` of ${formatBytes(quota)}` : ''}</p>
-        </article>
-        <article class="storage-card">
-          <span>Storage available</span><strong>${quota ? formatBytes(available) : 'Not reported'}</strong><p>Available to this browser on this device.</p>
         </article>
         <article class="storage-card">
           <span>Bible app data</span><strong>${formatBytes(appBytes)}</strong><p>Shortcuts, notes, songs, recents, and settings saved here.</p>
@@ -2137,6 +2177,7 @@ function renderHome() {
     <p class="footer-note">English text: King James Version (public domain). Telugu text: <a href="http://www.freebiblesindia.in" target="_blank" rel="noopener">Free Bibles India</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. <a href="https://app.devin.ai/sessions/b6e9ba4ebc744537a47951d02ff63abe">Request changes</a></p>
     ${shortcutModalHtml()}
     ${noteModalHtml()}`);
+  preloadShortcutBooks();
 }
 async function renderBook(bookId) {
   const meta = bookMeta(bookId);
@@ -2785,7 +2826,9 @@ function bindEvents() {
     if (photoSelect) {
       state.photoIndex = Number(photoSelect.dataset.photoSelect) || 0;
       localStorage.setItem('bible-photo-index', String(state.photoIndex));
+      const photo = state.photos[state.photoIndex];
       renderPhotos();
+      if (photo) sendPhotosToDisplay([photo], 0, false);
       return;
     }
     const photoShow = event.target.closest('[data-photo-show]');
@@ -2822,7 +2865,7 @@ function bindEvents() {
     const projectionTheme = event.target.closest('[data-projection-theme]');
     if (projectionTheme) {
       updateChurchSettings({ theme: projectionTheme.dataset.projectionTheme });
-      showToast('Screen 2 theme updated');
+      showToast('Theme updated');
       return;
     }
 
@@ -3078,15 +3121,8 @@ function bindEvents() {
     }
     if (event.target.matches('[data-song-search]')) {
       state.songSearch = event.target.value;
-      const cursor = event.target.selectionStart || state.songSearch.length;
-      renderSongs();
-      setTimeout(() => {
-        const input = document.querySelector('[data-song-search]');
-        if (input) {
-          input.focus();
-          input.setSelectionRange(cursor, cursor);
-        }
-      }, 0);
+      const results = document.querySelector('[data-song-results]');
+      if (results) results.innerHTML = songsResultsHtml();
       return;
     }
     if (event.target.matches('.search-form input[type="search"]')) updateSearchSuggestions(event.target);
@@ -3166,6 +3202,7 @@ function bindEvents() {
   window.addEventListener('storage', event => {
     if (event.key === 'bible-church-settings') {
       state.church = loadStored('bible-church-settings', state.church);
+      applyAppTheme();
       if (parseHash().name === 'display') renderDisplayPayload(readDisplayState());
       else if (parseHash().name === 'settings') renderSettings();
     }
@@ -3183,6 +3220,7 @@ function bindEvents() {
 }
 
 async function init() {
+  applyAppTheme();
   applyReaderScale();
   bindEvents();
   connectSharedDisplay();

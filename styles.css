@@ -1675,3 +1675,616 @@ button.shortcut-main::before {
 @media (max-width: 1280px) and (min-width: 981px) {
   .storage-grid { grid-template-columns: 1fr 1fr; }
 }
+
+/* Smart menu motion: the panel sweeps in from the left. */
+.menu-panel {
+  transform: translateX(calc(-100% - 28px));
+  opacity: 0;
+  transition: transform .24s cubic-bezier(.2,.8,.2,1), opacity .16s ease;
+  will-change: transform, opacity;
+}
+.menu-layer.open .menu-panel { transform: translateX(0); opacity: 1; }
+.menu-layer.open .menu-item { animation: menu-item-in .24s ease both; }
+.menu-layer.open .menu-item:nth-of-type(2) { animation-delay: .025s; }
+.menu-layer.open .menu-item:nth-of-type(3) { animation-delay: .05s; }
+.menu-layer.open .menu-item:nth-of-type(4) { animation-delay: .075s; }
+.menu-layer.open .menu-item:nth-of-type(5) { animation-delay: .1s; }
+.menu-layer.open .menu-item:nth-of-type(6) { animation-delay: .125s; }
+.menu-layer.open .menu-item:nth-of-type(7) { animation-delay: .15s; }
+.menu-layer.open .menu-item:nth-of-type(8) { animation-delay: .175s; }
+.menu-layer.open .menu-item:nth-of-type(9) { animation-delay: .2s; }
+@keyframes menu-item-in {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* Shortcut verse cards show readable Telugu and English scripture instead of a Show label. */
+.shortcut-verse-list {
+  grid-template-columns: 1fr;
+  max-height: none;
+  overflow: visible;
+}
+.shortcut-verse-box {
+  min-height: 0;
+  padding: 10px 12px;
+  justify-items: stretch;
+  align-content: start;
+  gap: 6px;
+  text-align: left;
+  border-width: 1px;
+  border-color: #c9c9c9;
+  border-radius: 14px;
+  background: linear-gradient(180deg,#fff,#f7f7f7);
+}
+.shortcut-verse-box strong {
+  display: inline-flex; width: fit-content; padding: 3px 8px; border-radius: 999px;
+  background: #303030; color: #fff; font-size: .78rem; line-height: 1.2;
+}
+.shortcut-verse-text {
+  display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical;
+  color: #111; line-height: 1.38; overflow-wrap: anywhere;
+}
+.shortcut-verse-text.te {
+  -webkit-line-clamp: 2; font-family: var(--read-font); font-size: .9rem; font-weight: 700;
+}
+.shortcut-verse-text.en {
+  -webkit-line-clamp: 2; padding-top: 4px; border-top: 1px dashed #d9d9d9;
+  font-family: Georgia, 'Times New Roman', serif; font-size: .78rem;
+}
+.shortcut-verse-loading { color: #666; font-size: .78rem; font-weight: 750; }
+.shortcut-verse-box:hover { background: #fff; color: #111; transform: translateY(-1px); border-color: #111; }
+.shortcut-verse-box:hover span { background: transparent; color: #111; }
+
+/* Cleaner prayer cards with light, ordered date/time metadata. */
+.note-card {
+  min-height: 0;
+  padding: 16px;
+  border: 1px solid #d7d7d7;
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 100% 0, rgba(48,48,48,.035) 0 86px, transparent 88px),
+    linear-gradient(180deg,#fff,#fafafa);
+  box-shadow: 0 6px 18px rgba(0,0,0,.06);
+  gap: 11px;
+}
+.note-card::before {
+  inset: 0 0 auto 0;
+  width: auto;
+  height: 6px;
+  background: linear-gradient(90deg,#303030,#777 64%,#dedede);
+}
+.note-card::after { content: none; }
+.note-card-top {
+  padding: 2px 0 8px;
+  border-bottom: 1px solid #e7e7e7;
+}
+.note-card h3 {
+  padding-right: 0;
+  font-size: 1.08rem;
+  letter-spacing: -.015em;
+}
+.note-card p {
+  min-height: 0;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: rgba(0,0,0,.025);
+  -webkit-line-clamp: 5;
+}
+.note-schedule {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
+  gap: 8px;
+}
+.note-schedule span {
+  min-height: 0;
+  padding: 7px 9px;
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  border: 1px solid #d9d9d9;
+  border-radius: 12px;
+  background: #f8f8f8;
+  color: #111;
+  letter-spacing: 0;
+}
+.note-schedule small {
+  color: #666;
+  font-size: .62rem;
+  font-weight: 950;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.note-schedule strong {
+  color: #111;
+  font-size: .72rem;
+  line-height: 1.25;
+}
+.note-address {
+  padding: 7px 9px;
+  border-left: 3px solid #303030;
+  border-radius: 8px;
+  background: #f5f5f5;
+}
+
+/* Prayer projection: lighter metadata and a cleaner themed card. */
+.projection-note-card {
+  border-width: 2px;
+  background: linear-gradient(150deg, var(--proj-card), var(--proj-soft));
+}
+.projection-note-card::before {
+  inset: 0 0 auto 0;
+  width: auto;
+  height: clamp(7px,.9vw,13px);
+  background: linear-gradient(90deg, var(--proj-accent), transparent 130%);
+}
+.projection-note-card::after { content: none; }
+.projection-note-card .note-schedule {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.projection-note-card .note-schedule span {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-height: 0;
+  padding: .34em .72em;
+  border: 1px solid var(--proj-card-border);
+  border-radius: 999px;
+  background: var(--proj-soft);
+  color: var(--proj-text);
+  box-shadow: none;
+}
+.projection-note-card .note-schedule small { color: var(--proj-muted); font-size: .48em; }
+.projection-note-card .note-schedule strong { color: var(--proj-text); font-size: .72em; }
+
+/* Projected songs use the same open, centered scripture style as verses. */
+.projection-song-content {
+  width: min(1500px, 100%);
+  max-height: calc(100vh - 64px);
+  display: grid;
+  align-content: center;
+  text-align: center;
+}
+.projection-song-item { gap: clamp(13px,2.4vh,25px); }
+.projection-song-title {
+  font-size: calc(clamp(1.35rem, 2.8vw, 2.6rem) * var(--reader-scale, 1));
+}
+.projection-song-title span { font-weight: 750; }
+.projection-song-section {
+  padding: clamp(14px,2.6vh,28px) 0 0;
+  border-top: 2px solid var(--proj-card-border);
+  background: transparent !important;
+  box-shadow: none !important;
+  display: grid;
+  gap: clamp(8px,1.6vh,16px);
+}
+.projection-song-section h3 {
+  color: var(--proj-muted) !important;
+  font-size: calc(clamp(.95rem,1.65vw,1.6rem) * var(--reader-scale, 1));
+}
+.projection-song-section p { color: var(--proj-text) !important; }
+
+/* Settings storage now has only the three useful cards. */
+.storage-grid { grid-template-columns: 1.25fr 1fr 1fr; }
+
+/* Full-app themes. Classic keeps the existing white/black workspace. */
+:root {
+  --app-bg: #fff;
+  --app-topbar: rgba(255,255,255,.96);
+  --app-surface: #f7f7f7;
+  --app-card: #fff;
+  --app-card-soft: #f8f8f8;
+  --app-input: #fff;
+  --app-text: #000;
+  --app-heading: #000;
+  --app-muted: #666;
+  --app-line: #dddddd;
+  --app-shape: rgba(48,48,48,.035);
+  color-scheme: light;
+}
+html[data-app-theme="xbox"] {
+  --dark-gray: #0f7a28;
+  --app-bg: #06170c;
+  --app-topbar: rgba(6,23,12,.95);
+  --app-surface: #0b2815;
+  --app-card: #10391b;
+  --app-card-soft: #143f21;
+  --app-input: #081f10;
+  --app-text: #f4fff6;
+  --app-heading: #ffffff;
+  --app-muted: #a9d9b2;
+  --app-line: #2c6b3c;
+  --app-shape: rgba(82,227,110,.09);
+  color-scheme: dark;
+}
+html[data-app-theme="midnight"] {
+  --dark-gray: #0369a1;
+  --app-bg: #070b12;
+  --app-topbar: rgba(7,11,18,.95);
+  --app-surface: #0f172a;
+  --app-card: #111c31;
+  --app-card-soft: #16233d;
+  --app-input: #0a1222;
+  --app-text: #f8fafc;
+  --app-heading: #ffffff;
+  --app-muted: #9db2ca;
+  --app-line: #29415f;
+  --app-shape: rgba(56,189,248,.08);
+  color-scheme: dark;
+}
+html[data-app-theme="royal"] {
+  --dark-gray: #1d4ed8;
+  --app-bg: #071536;
+  --app-topbar: rgba(7,21,54,.95);
+  --app-surface: #0b2a68;
+  --app-card: #102f73;
+  --app-card-soft: #153a84;
+  --app-input: #091f50;
+  --app-text: #ffffff;
+  --app-heading: #ffffff;
+  --app-muted: #b9cdf4;
+  --app-line: #31549d;
+  --app-shape: rgba(77,163,255,.1);
+  color-scheme: dark;
+}
+html[data-app-theme="violet"] {
+  --dark-gray: #7e22ce;
+  --app-bg: #16071f;
+  --app-topbar: rgba(22,7,31,.95);
+  --app-surface: #2a0d3a;
+  --app-card: #351046;
+  --app-card-soft: #3e1751;
+  --app-input: #21092e;
+  --app-text: #fff7ff;
+  --app-heading: #ffffff;
+  --app-muted: #d9b7e4;
+  --app-line: #633078;
+  --app-shape: rgba(217,139,255,.1);
+  color-scheme: dark;
+}
+html[data-app-theme] body {
+  background-color: var(--app-bg);
+  color: var(--app-text);
+  background-image:
+    radial-gradient(circle at 6% 14%, var(--app-shape) 0 70px, transparent 72px),
+    radial-gradient(circle at 94% 20%, var(--app-shape) 0 95px, transparent 97px),
+    radial-gradient(circle at 82% 88%, var(--app-shape) 0 120px, transparent 122px);
+}
+html[data-app-theme] .topbar {
+  background: var(--app-topbar);
+  border-bottom-color: var(--app-line);
+  color: var(--app-text);
+}
+html[data-app-theme] .brand,
+html[data-app-theme] .brand-text,
+html[data-app-theme] .page,
+html[data-app-theme] .section-title h2,
+html[data-app-theme] .book-browser-head h1,
+html[data-app-theme] .song-card-head h3,
+html[data-app-theme] .note-card h3,
+html[data-app-theme] .shortcut-card strong,
+html[data-app-theme] .photo-card strong,
+html[data-app-theme] .panel-heading,
+html[data-app-theme] .settings-panel h2,
+html[data-app-theme] .settings-panel h3 {
+  color: var(--app-heading);
+}
+html[data-app-theme] .brand-text small,
+html[data-app-theme] .section-title p,
+html[data-app-theme] .book-browser-head p,
+html[data-app-theme] .song-card-head p,
+html[data-app-theme] .picker-label,
+html[data-app-theme] .picker-footer,
+html[data-app-theme] .book-picker-help,
+html[data-app-theme] .preview-subtext,
+html[data-app-theme] .menu-title small,
+html[data-app-theme] .menu-item small,
+html[data-app-theme] .note-address,
+html[data-app-theme] .storage-card p,
+html[data-app-theme] .settings-note,
+html[data-app-theme] .theme-choice small {
+  color: var(--app-muted);
+}
+html[data-app-theme] .passage-panel,
+html[data-app-theme] .preview-panel,
+html[data-app-theme] .compact-section,
+html[data-app-theme] .books-section,
+html[data-app-theme] .themed-panel,
+html[data-app-theme] .book-browser-panel,
+html[data-app-theme] .menu-panel,
+html[data-app-theme] .shortcut-modal,
+html[data-app-theme] .shortcut-card,
+html[data-app-theme] .note-card,
+html[data-app-theme] .song-card,
+html[data-app-theme] .photo-card,
+html[data-app-theme] .storage-card,
+html[data-app-theme] .theme-choice,
+html[data-app-theme] .church-brand-card,
+html[data-app-theme] .theme-picker-card,
+html[data-app-theme] .inline-verse-row,
+html[data-app-theme] .empty-state.small-empty {
+  background-color: var(--app-card);
+  border-color: var(--app-line);
+  color: var(--app-text);
+}
+html[data-app-theme] .compact-section,
+html[data-app-theme] .books-section,
+html[data-app-theme] .themed-panel,
+html[data-app-theme] .book-browser-panel,
+html[data-app-theme] .shortcut-verse-box,
+html[data-app-theme] .note-card p,
+html[data-app-theme] .note-schedule span,
+html[data-app-theme] .song-part-row,
+html[data-app-theme] .book-chapter-picker,
+html[data-app-theme] .book-verse-picker,
+html[data-app-theme] .preview-box,
+html[data-app-theme] .photo-preview-box,
+html[data-app-theme] .church-logo-preview {
+  background-color: var(--app-card-soft);
+  border-color: var(--app-line);
+  color: var(--app-text);
+}
+html[data-app-theme] .menu-item,
+html[data-app-theme] .hamburger,
+html[data-app-theme] .pill-control,
+html[data-app-theme] .icon-text-button,
+html[data-app-theme] .number-tile,
+html[data-app-theme] .shortcut-actions button,
+html[data-app-theme] .note-actions button,
+html[data-app-theme] .song-actions button,
+html[data-app-theme] .song-part-row button,
+html[data-app-theme] .photo-actions button,
+html[data-app-theme] .letter-filter-row button,
+html[data-app-theme] .category-filter-row button,
+html[data-app-theme] .testament-tabs button,
+html[data-app-theme] .field-label select,
+html[data-app-theme] .field-label input,
+html[data-app-theme] .guided-picker select,
+html[data-app-theme] .search-form input,
+html[data-app-theme] .song-search-row input,
+html[data-app-theme] .song-modal input,
+html[data-app-theme] .song-modal textarea,
+html[data-app-theme] .note-modal input,
+html[data-app-theme] .note-modal textarea,
+html[data-app-theme] .shortcut-modal input,
+html[data-app-theme] .shortcut-modal select,
+html[data-app-theme] .note-modal select,
+html[data-app-theme] .song-modal select {
+  background-color: var(--app-input);
+  border-color: var(--app-line);
+  color: var(--app-text);
+}
+html[data-app-theme] .menu-item:hover,
+html[data-app-theme] .hamburger:hover,
+html[data-app-theme] .pill-control:hover,
+html[data-app-theme] .icon-text-button:hover,
+html[data-app-theme] .number-tile:hover,
+html[data-app-theme] .letter-filter-row button:hover,
+html[data-app-theme] .category-filter-row button:hover {
+  border-color: var(--dark-gray);
+}
+html[data-app-theme] .primary-menu-item,
+html[data-app-theme] .button.compact-primary,
+html[data-app-theme] .search-submit,
+html[data-app-theme] .number-tile.active,
+html[data-app-theme] .testament-tabs button.active,
+html[data-app-theme] .letter-filter-row button.active,
+html[data-app-theme] .category-filter-row button.active,
+html[data-app-theme] .inline-verse-number,
+html[data-app-theme] .inline-show-button,
+html[data-app-theme] .song-show-button,
+html[data-app-theme] .note-show-button,
+html[data-app-theme] .shortcut-verse-box strong,
+html[data-app-theme] .brand-icon,
+html[data-app-theme] .panel-heading small,
+html[data-app-theme] button.shortcut-main span {
+  background: var(--dark-gray) !important;
+  border-color: var(--dark-gray) !important;
+  color: #fff !important;
+}
+html[data-app-theme] .hamburger span { background: var(--app-text); }
+html[data-app-theme] .search-icon { color: var(--app-muted); }
+html[data-app-theme] .text-te,
+html[data-app-theme] .text-en,
+html[data-app-theme] .preview-text,
+html[data-app-theme] .preview-reference,
+html[data-app-theme] .note-card p,
+html[data-app-theme] .note-schedule strong,
+html[data-app-theme] .shortcut-verse-text,
+html[data-app-theme] .book-names strong,
+html[data-app-theme] .book-meta,
+html[data-app-theme] .storage-card strong,
+html[data-app-theme] .theme-choice strong {
+  color: var(--app-text);
+}
+html[data-app-theme] .note-schedule small,
+html[data-app-theme] .storage-card span,
+html[data-app-theme] .song-part-row span,
+html[data-app-theme] button.shortcut-main span + span,
+html[data-app-theme] .recent-card span,
+html[data-app-theme] .shortcut-verse-loading {
+  color: var(--app-muted);
+}
+html[data-app-theme] .note-card::before,
+html[data-app-theme] .shortcut-card::before {
+  background: linear-gradient(90deg,var(--dark-gray),var(--app-line));
+}
+html[data-app-theme] .theme-choice.active {
+  border-color: var(--dark-gray);
+  box-shadow: 0 0 0 3px var(--app-shape);
+}
+html[data-app-theme] .sync-pill,
+html[data-app-theme] .menu-status span {
+  background: var(--app-card-soft);
+  border-color: var(--app-line);
+  color: var(--app-muted);
+}
+html[data-app-theme] .photo-thumb-button img,
+html[data-app-theme] .photo-preview-box img {
+  background: #111;
+}
+@media (max-width: 1280px) and (min-width: 981px) {
+  .storage-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 700px) {
+  .storage-grid { grid-template-columns: 1fr; }
+  .shortcut-verse-text.te { font-size: .86rem; }
+}
+
+/* Verse-text spans inside shortcut buttons must not inherit the old Show-pill styling. */
+.shortcut-verse-box span.shortcut-verse-text,
+.shortcut-verse-box:hover span.shortcut-verse-text {
+  padding: 0;
+  border-radius: 0;
+  background: transparent !important;
+  color: var(--app-text, #111) !important;
+  text-transform: none;
+  letter-spacing: 0;
+  justify-self: stretch;
+}
+.shortcut-verse-text.en { padding-top: 4px !important; }
+
+/* Dark-theme form controls need to override the high-contrast grayscale control layer. */
+html[data-app-theme]:not([data-app-theme="classic"]) select {
+  color: var(--app-text) !important;
+  background-color: var(--app-input) !important;
+  border-color: var(--app-line) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23f8fafc' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  box-shadow: 0 3px 10px rgba(0,0,0,.22) !important;
+}
+html[data-app-theme]:not([data-app-theme="classic"]) input[type="date"],
+html[data-app-theme]:not([data-app-theme="classic"]) input[type="time"],
+html[data-app-theme]:not([data-app-theme="classic"]) textarea {
+  color: var(--app-text) !important;
+  background: var(--app-input) !important;
+  border-color: var(--app-line) !important;
+  box-shadow: 0 3px 10px rgba(0,0,0,.2);
+}
+html[data-app-theme] input::placeholder,
+html[data-app-theme] textarea::placeholder { color: var(--app-muted); opacity: .78; }
+
+/* Remaining operator controls and cards follow the selected theme. */
+html[data-app-theme] .button.secondary-light,
+html[data-app-theme] .note-mark,
+html[data-app-theme] .nav-button,
+html[data-app-theme] .icon-button,
+html[data-app-theme] .chapter-select,
+html[data-app-theme] .testament-tabs,
+html[data-app-theme] .preview-list span,
+html[data-app-theme] .selected-passage,
+html[data-app-theme] .quick-link,
+html[data-app-theme] .book-card,
+html[data-app-theme] .chapter-tile,
+html[data-app-theme] .verse-card,
+html[data-app-theme] .result-card,
+html[data-app-theme] .recent-card,
+html[data-app-theme] .settings-note {
+  background-color: var(--app-input);
+  border-color: var(--app-line);
+  color: var(--app-text);
+}
+html[data-app-theme] .button.text-button,
+html[data-app-theme] .picker-footer a,
+html[data-app-theme] .crumbs a,
+html[data-app-theme] .result-ref,
+html[data-app-theme] .footer-note a,
+html[data-app-theme] .picker-label strong,
+html[data-app-theme] .field-label,
+html[data-app-theme] .book-names span,
+html[data-app-theme] .preview-empty,
+html[data-app-theme] .preview-reference,
+html[data-app-theme] .preview-text,
+html[data-app-theme] .note-card p,
+html[data-app-theme] .note-schedule strong,
+html[data-app-theme] .shortcut-verse-text {
+  color: var(--app-text);
+}
+html[data-app-theme] .menu-title,
+html[data-app-theme] .note-card-top,
+html[data-app-theme] .section-head.slim,
+html[data-app-theme] .song-actions,
+html[data-app-theme] .inline-verses-section {
+  border-color: var(--app-line);
+}
+html[data-app-theme] .passage-panel,
+html[data-app-theme] .compact-section,
+html[data-app-theme] .books-section,
+html[data-app-theme] .themed-panel,
+html[data-app-theme] .book-browser-panel {
+  border-top-color: var(--dark-gray);
+}
+html[data-app-theme] .shortcut-verse-box {
+  border-color: var(--app-line);
+  background: linear-gradient(180deg,var(--app-card),var(--app-card-soft));
+  color: var(--app-text);
+}
+html[data-app-theme] .shortcut-verse-box:hover {
+  border-color: var(--dark-gray);
+  background: linear-gradient(180deg,var(--app-card-soft),var(--app-card));
+}
+html[data-app-theme] .shortcut-verse-text.en { border-top-color: var(--app-line); color: var(--app-text); }
+html[data-app-theme] .book-number,
+html[data-app-theme] .verse-num {
+  background: var(--app-card-soft);
+  color: var(--app-text);
+}
+html[data-app-theme] .optional-label,
+html[data-app-theme] .modal-help,
+html[data-app-theme] .footer-note,
+html[data-app-theme] .selected-passages.empty {
+  color: var(--app-muted);
+}
+html[data-app-theme] .guided-picker {
+  background: var(--app-card-soft);
+  border-color: var(--app-line);
+}
+html[data-app-theme] mark {
+  background: var(--dark-gray);
+  color: #fff;
+}
+
+/* Replace hard-coded light card artwork when a dark whole-app theme is active. */
+html[data-app-theme]:not([data-app-theme="classic"]) .passage-panel,
+html[data-app-theme]:not([data-app-theme="classic"]) .preview-panel,
+html[data-app-theme]:not([data-app-theme="classic"]) .compact-section,
+html[data-app-theme]:not([data-app-theme="classic"]) .books-section,
+html[data-app-theme]:not([data-app-theme="classic"]) .themed-panel,
+html[data-app-theme]:not([data-app-theme="classic"]) .book-browser-panel,
+html[data-app-theme]:not([data-app-theme="classic"]) .menu-panel,
+html[data-app-theme]:not([data-app-theme="classic"]) .shortcut-modal,
+html[data-app-theme]:not([data-app-theme="classic"]) .shortcut-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .note-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .song-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .photo-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .storage-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .theme-choice,
+html[data-app-theme]:not([data-app-theme="classic"]) .church-brand-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .theme-picker-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .inline-verse-row,
+html[data-app-theme]:not([data-app-theme="classic"]) .book-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .chapter-tile,
+html[data-app-theme]:not([data-app-theme="classic"]) .verse-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .result-card,
+html[data-app-theme]:not([data-app-theme="classic"]) .recent-card {
+  background: var(--app-card);
+}
+html[data-app-theme]:not([data-app-theme="classic"]) .preview-box,
+html[data-app-theme]:not([data-app-theme="classic"]) .photo-preview-box,
+html[data-app-theme]:not([data-app-theme="classic"]) .church-logo-preview,
+html[data-app-theme]:not([data-app-theme="classic"]) .book-chapter-picker,
+html[data-app-theme]:not([data-app-theme="classic"]) .book-verse-picker,
+html[data-app-theme]:not([data-app-theme="classic"]) .guided-picker,
+html[data-app-theme]:not([data-app-theme="classic"]) .note-card p,
+html[data-app-theme]:not([data-app-theme="classic"]) .note-schedule span,
+html[data-app-theme]:not([data-app-theme="classic"]) .song-part-row,
+html[data-app-theme]:not([data-app-theme="classic"]) .shortcut-verse-box,
+html[data-app-theme]:not([data-app-theme="classic"]) .empty-state.small-empty {
+  background: var(--app-card-soft);
+}
+html[data-app-theme]:not([data-app-theme="classic"]) .note-address {
+  background: var(--app-input);
+  color: var(--app-text);
+  border-left-color: var(--dark-gray);
+}
