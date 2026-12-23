@@ -400,14 +400,16 @@ function publishPhotos() {
 }
 function normalizeChurchSettings(value = state.church) {
   const themes = ['classic', 'xbox', 'midnight', 'royal', 'violet'];
+  const appThemes = ['navy', 'classic'];
   return {
     churchName: String(value?.churchName || '').trim().slice(0, 90),
     logo: String(value?.logo || ''),
     theme: themes.includes(value?.theme) ? value.theme : 'classic',
+    appTheme: appThemes.includes(value?.appTheme) ? value.appTheme : 'navy',
   };
 }
 function applyAppTheme() {
-  document.documentElement.dataset.appTheme = normalizeChurchSettings().theme || 'classic';
+  document.documentElement.dataset.appTheme = normalizeChurchSettings().appTheme || 'navy';
 }
 function saveChurchSettingsLocal(value, updatedAt = Date.now()) {
   state.church = normalizeChurchSettings(value);
@@ -858,14 +860,21 @@ function updateSearchSuggestions(input) {
 }
 
 function pageShell(content, searchValue = '') {
+  const churchName = normalizeChurchSettings().churchName || 'Bible';
   return `
     <header class="topbar">
-      <div class="top-left">
-        <button class="hamburger ${state.menuOpen ? 'active' : ''}" type="button" data-action="menu-toggle" aria-label="Open menu" aria-expanded="${state.menuOpen ? 'true' : 'false'}"><span></span><span></span><span></span></button>
-        <a class="brand" href="#/" aria-label="Bible home">
-          <span class="brand-icon">✝</span>
-          <span class="brand-text"><span>Bible</span><small>English • తెలుగు</small></span>
-        </a>
+      <div class="topbar-main">
+        <div class="top-left">
+          <button class="hamburger ${state.menuOpen ? 'active' : ''}" type="button" data-action="menu-toggle" aria-label="Open menu" aria-expanded="${state.menuOpen ? 'true' : 'false'}"><span></span><span></span><span></span></button>
+          <a class="brand" href="#/" aria-label="Bible home">
+            <span class="brand-icon">✝</span>
+            <span class="brand-text"><span>Bible</span><small>English • తెలుగు</small></span>
+          </a>
+        </div>
+        <div class="church-header-title" title="${escapeAttr(churchName)}"><small>Church</small><strong>${escapeHtml(churchName)}</strong></div>
+        <div class="top-actions">
+          <button class="pill-control hide-small" type="button" data-action="font-reset" title="Reset reading size">Aa</button>
+        </div>
       </div>
       <form class="search-form" role="search" aria-label="Bible search">
         <span class="search-icon">⌕</span>
@@ -874,12 +883,11 @@ function pageShell(content, searchValue = '') {
         <button class="search-submit" type="submit">Open</button>
         <div class="search-suggestions" data-search-suggestions hidden></div>
       </form>
-      <div class="top-actions">
-        <button class="pill-control hide-small" type="button" data-action="font-reset" title="Reset reading size">Aa</button>
-      </div>
     </header>
     ${menuHtml()}
-    <main class="page">${content}</main>`;
+    <main class="page">${content}
+      <p class="footer-note"><strong class="software-credit">Created by BDMsoftware.</strong> English text: King James Version (public domain). Telugu text: <a href="http://www.freebiblesindia.in" target="_blank" rel="noopener">Free Bibles India</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. <a href="https://app.devin.ai/sessions/b6e9ba4ebc744537a47951d02ff63abe">Request changes</a></p>
+    </main>`;
 }
 
 function loadingShell(message = 'Loading…') {
@@ -1985,6 +1993,12 @@ function queueChurchPublish() {
   clearTimeout(churchPublishTimer);
   churchPublishTimer = setTimeout(publishChurchSettings, 800);
 }
+function appThemes() {
+  return [
+    { id: 'navy', name: 'Midnight Navy', description: 'Modern blue accents', colors: ['#f4f7fb', '#0b2a68', '#ffffff'] },
+    { id: 'classic', name: 'Classic White', description: 'Black and white', colors: ['#ffffff', '#111111', '#e5e5e5'] },
+  ];
+}
 function projectionThemes() {
   return [
     { id: 'classic', name: 'Classic', description: 'White and black', colors: ['#ffffff', '#111111', '#e5e5e5'] },
@@ -2037,8 +2051,16 @@ async function renderSettings() {
             ${normalizeChurchSettings().logo ? '<button class="button secondary-light" type="button" data-action="logo-remove">Remove</button>' : ''}
           </div>
         </section>
-        <section class="theme-picker-card">
-          <div class="settings-subhead"><h3>App and screen 2 theme</h3><p>One theme colors the whole app and the projection screen.</p></div>
+        <section class="theme-picker-card app-theme-card">
+          <div class="settings-subhead"><h3>App theme</h3><p>Modern colors for this operator app.</p></div>
+          <div class="theme-choice-grid app-theme-grid">${appThemes().map(theme => `
+            <button type="button" class="theme-choice ${normalizeChurchSettings().appTheme === theme.id ? 'active' : ''}" data-app-theme-choice="${theme.id}">
+              <span class="theme-swatch" style="background:linear-gradient(135deg,${theme.colors[0]} 0 48%,${theme.colors[1]} 48% 68%,${theme.colors[2]} 68%)"></span>
+              <strong>${theme.name}</strong><small>${theme.description}</small>
+            </button>`).join('')}</div>
+        </section>
+        <section class="theme-picker-card screen-theme-card">
+          <div class="settings-subhead"><h3>Screen 2 theme</h3><p>Colors only the projection screen.</p></div>
           <div class="theme-choice-grid">${projectionThemes().map(theme => `
             <button type="button" class="theme-choice ${normalizeChurchSettings().theme === theme.id ? 'active' : ''}" data-projection-theme="${theme.id}">
               <span class="theme-swatch" style="background:linear-gradient(135deg,${theme.colors[0]} 0 48%,${theme.colors[1]} 48% 68%,${theme.colors[2]} 68%)"></span>
@@ -2174,7 +2196,6 @@ function renderHome() {
       </div>
       <div class="book-grid">${cards}</div>
     </section>
-    <p class="footer-note">English text: King James Version (public domain). Telugu text: <a href="http://www.freebiblesindia.in" target="_blank" rel="noopener">Free Bibles India</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. <a href="https://app.devin.ai/sessions/b6e9ba4ebc744537a47951d02ff63abe">Request changes</a></p>
     ${shortcutModalHtml()}
     ${noteModalHtml()}`);
   preloadShortcutBooks();
@@ -2862,10 +2883,16 @@ function bindEvents() {
       return;
     }
 
+    const appThemeChoice = event.target.closest('[data-app-theme-choice]');
+    if (appThemeChoice) {
+      updateChurchSettings({ appTheme: appThemeChoice.dataset.appThemeChoice });
+      showToast('App theme updated');
+      return;
+    }
     const projectionTheme = event.target.closest('[data-projection-theme]');
     if (projectionTheme) {
       updateChurchSettings({ theme: projectionTheme.dataset.projectionTheme });
-      showToast('Theme updated');
+      showToast('Screen 2 theme updated');
       return;
     }
 

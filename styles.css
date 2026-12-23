@@ -2288,3 +2288,149 @@ html[data-app-theme]:not([data-app-theme="classic"]) .note-address {
   color: var(--app-text);
   border-left-color: var(--dark-gray);
 }
+
+/* Two-row workspace header: church name first, search directly below. */
+.topbar {
+  display: block;
+  padding: 15px clamp(16px, 4vw, 42px) 13px;
+}
+.topbar-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 12px;
+}
+.top-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.church-header-title {
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  text-align: center;
+  line-height: 1.12;
+}
+.church-header-title small {
+  color: var(--app-muted, #666);
+  font-size: .64rem;
+  font-weight: 950;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+.church-header-title strong {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--app-heading, #000);
+  font-size: clamp(1.08rem, 2.1vw, 1.55rem);
+  font-weight: 950;
+  letter-spacing: -.025em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar .search-form {
+  width: min(860px, 100%);
+  max-width: none;
+  margin: 0 auto;
+}
+.topbar .search-form input {
+  min-height: 47px;
+  border-radius: 14px;
+}
+.page { padding-top: 30px; }
+.menu-panel { top: 139px; }
+.operator-sidebar, .book-preview-sidebar, .songs-sidebar { top: 148px; }
+
+/* Midnight Navy is a light modern workspace theme: navy is an accent, not a full-page color. */
+html[data-app-theme="navy"] {
+  --dark-gray: #0b2a68;
+  --app-bg: #f3f6fb;
+  --app-topbar: rgba(255,255,255,.96);
+  --app-surface: #ffffff;
+  --app-card: #ffffff;
+  --app-card-soft: #f4f7fc;
+  --app-input: #ffffff;
+  --app-text: #111827;
+  --app-heading: #071536;
+  --app-muted: #64748b;
+  --app-line: #d9e4f2;
+  --app-shape: rgba(11,42,104,.06);
+  color-scheme: light;
+}
+html[data-app-theme="navy"] body {
+  background-color: var(--app-bg);
+}
+html[data-app-theme="navy"] .topbar {
+  border-bottom-color: #d5e0ef;
+  box-shadow: 0 4px 20px rgba(11,42,104,.055);
+}
+html[data-app-theme="navy"] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%230b2a68' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+}
+html[data-app-theme="navy"] select:focus,
+html[data-app-theme="navy"] input:focus,
+html[data-app-theme="navy"] textarea:focus {
+  border-color: #0b2a68 !important;
+  box-shadow: 0 0 0 4px rgba(11,42,104,.11) !important;
+}
+html[data-app-theme="navy"] .passage-panel,
+html[data-app-theme="navy"] .preview-panel,
+html[data-app-theme="navy"] .compact-section,
+html[data-app-theme="navy"] .books-section,
+html[data-app-theme="navy"] .themed-panel,
+html[data-app-theme="navy"] .book-browser-panel {
+  box-shadow: 0 8px 24px rgba(11,42,104,.065);
+}
+html[data-app-theme="navy"] .theme-choice.active {
+  box-shadow: 0 0 0 3px rgba(11,42,104,.11);
+}
+
+/* Separate app-theme and screen-2-theme cards. */
+.church-settings-grid {
+  grid-template-columns: minmax(245px,.82fr) minmax(220px,.68fr) minmax(430px,1.45fr);
+  align-items: stretch;
+}
+.app-theme-grid { grid-template-columns: 1fr; }
+.screen-theme-card .theme-choice-grid { grid-template-columns: repeat(5,minmax(100px,1fr)); }
+
+/* Footer software credit. */
+.software-credit {
+  color: var(--app-heading, #000);
+  font-weight: 950;
+  letter-spacing: -.01em;
+}
+
+@media (max-width: 1180px) and (min-width: 981px) {
+  .church-settings-grid { grid-template-columns: 1fr 1fr; }
+  .screen-theme-card { grid-column: 1 / -1; }
+}
+@media (max-width: 850px) {
+  .topbar { padding: 11px 12px 10px; }
+  .topbar-main { gap: 8px; margin-bottom: 10px; }
+  .topbar .search-form { width: 100%; max-width: none; }
+  .church-header-title strong { font-size: clamp(.96rem, 4.2vw, 1.15rem); }
+  .menu-panel { top: 119px; }
+  .page { padding-top: 18px; }
+}
+@media (max-width: 610px) {
+  .topbar { padding-inline: 10px; }
+  .topbar-main { gap: 6px; }
+  .top-left { gap: 7px; }
+  .brand { gap: 7px; }
+  .brand-text { font-size: .9rem; }
+  .church-header-title small { font-size: .56rem; }
+  .church-header-title strong { max-width: 34vw; }
+  .menu-panel { top: 116px; }
+}
+@media (max-width: 980px) {
+  .church-settings-grid { grid-template-columns: 1fr; }
+  .screen-theme-card { grid-column: auto; }
+  .screen-theme-card .theme-choice-grid { grid-template-columns: repeat(auto-fit,minmax(118px,1fr)); }
+}
+@media (max-width: 700px) {
+  .app-theme-grid { grid-template-columns: 1fr 1fr; }
+}
+.church-settings-grid { align-items: start; }
+.app-theme-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+@media (min-width: 981px) {
+  .screen-theme-card .theme-choice-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
