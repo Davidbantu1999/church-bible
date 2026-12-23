@@ -13,10 +13,12 @@ A fast English–Telugu Bible projection app for church use.
 - Guided add, edit, and delete shortcut verses using Bible book/chapter/verse pickers, synchronized across devices
 - Multi-verse shortcuts show each verse as a separate one-tap projection box
 - Prayer notes with names, date, 12-hour time with AM/PM, optional address, marking, editing, deletion, and projection on screen 2
-- Songs page with part-wise lyrics entry, per-part or whole-song projection, editing, deletion, and cross-device synchronization
+- Songs library separated into Telugu and English songs with search, recently viewed songs, browse-by-letter, browse-by-category, JSON import confirmation, part-wise lyrics, projection, and cross-device synchronization
 - Recent verses for quick reuse, kept to one item per chapter and synchronized across devices
 - Full Bible book/chapter navigation with inline chapter verses and per-verse Show controls
-- Settings page with browser storage used, available storage, and Bible app data size
+- Photos page with multi-photo upload, crop editing, delete, next/previous preview controls, automatic slideshow, and screen-2 projection
+- Settings page with church name/logo upload, five screen-2-only color themes, browser storage used, available storage, and Bible app data size
+- Firebase backend integration using the supplied Firebase project, with MQTT and local synchronization as fallback
 - Reference search with first-letter book suggestions and direct verse suggestions
 - Responsive desktop, tablet, and mobile layouts
 - Installable browser app manifest; no build step
@@ -43,10 +45,11 @@ Open `http://localhost:4173`.
 2. Move the new window to the projector or second monitor and press **Full** in that window.
 3. Choose a book, chapter, and verse number. The second screen updates automatically; clicking verses, shortcuts, or recent items does not reopen the window.
 4. Use **Prev** and **Next** beside the live preview to move through verses on the second screen.
-5. To display on another device, copy the display link from the hamburger menu and open it there. Devices share the same display state, shortcuts, prayer notes, songs, and recents when online.
+5. To display on another device, copy the display link from the hamburger menu and open it there. Devices share the same display state, shortcuts, prayer notes, songs, photos, church branding, themes, and recents when online.
 6. Use **Show all** on a book page to read a full chapter. Tap a verse number to read it on the operator device, or press **Show** beside a verse to project only that verse.
-7. Open **Songs** from the hamburger menu to add song lyrics in parts such as Chorus, Verse 1, and Bridge. Use a song or part **Show** button to project it.
-8. Open **Settings** from the hamburger menu to see browser storage used, storage available, and Bible app data size.
+7. Open **Songs** from the hamburger menu to add or import Telugu and English song lyrics. Search, filter by letter/category, open recently viewed songs, and use a song or part **Show** button to project it.
+8. Open **Photos** from the hamburger menu to upload photos, crop them, preview them, move with **Prev**/**Next**, or start automatic slides on screen 2.
+9. Open **Settings** from the hamburger menu to set the church name/logo, choose a screen-2-only theme, and see browser storage used, storage available, and Bible app data size.
 
 Browsers do not allow a web page to force a window onto a particular monitor or enter fullscreen without a user action. The app requests second-screen placement where the browser supports it; positioning and fullscreening once is a one-time setup step.
 
@@ -57,4 +60,37 @@ Browsers do not allow a web page to force a window onto a particular monitor or 
 - Telugu source license: `data/telugu-license.txt`.
 - MQTT.js browser client: MIT license, `mqtt-license.txt`.
 
-Shared projection uses a public MQTT broker as a lightweight transport. Retained synchronization messages can include display state, shortcuts, prayer notes, songs, and recents; do not use this app for private or sensitive content.
+Shared projection uses Firebase when available and a public MQTT broker as a lightweight fallback transport. Retained synchronization messages can include display state, shortcuts, prayer notes, songs, photos, church branding, themes, and recents; do not use this app for private or sensitive content.
+
+## Firebase setup
+
+The supplied Firebase web configuration is already included in `app.js`. For Firebase cloud synchronization and photo storage to work, the Firebase project must allow the app to read and write its shared document. Recommended setup:
+
+1. In Firebase Console → Authentication → Sign-in method, enable **Anonymous**.
+2. In Firestore Database → Rules, allow the shared app document for authenticated users, for example:
+
+```txt
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /churchBible/shared {
+      allow read, write: if request.auth != null;
+    }
+  }
+}
+```
+
+3. In Storage → Rules, allow app photos for authenticated users, for example:
+
+```txt
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /church-bible/photos/{photoId} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}
+```
+
+Until those Firebase project permissions are enabled, the app automatically continues working through MQTT and same-browser local synchronization.

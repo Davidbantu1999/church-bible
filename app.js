@@ -16,6 +16,17 @@ const state = {
   notes: loadStored('bible-notes', []),
   songModal: null,
   songs: loadStored('bible-songs', []),
+  songSearch: '',
+  songLetter: 'all',
+  songCategory: 'all',
+  recentSongs: loadStored('bible-recent-songs', []),
+  photos: loadStored('bible-photos', []),
+  photoModal: null,
+  photoEditorImage: null,
+  photoIndex: Number(localStorage.getItem('bible-photo-index') || 0),
+  photoAutoSlides: localStorage.getItem('bible-photo-auto') !== 'off',
+  church: loadStored('bible-church-settings', { churchName: '', logo: '', theme: 'classic' }),
+  receivedChurchSettings: false,
   selectedNotes: new Set(),
   recents: loadStored('bible-recent-verses', []),
   bookBrowse: loadStored('bible-book-browse', {}),
@@ -27,9 +38,10 @@ const state = {
   sharedClient: null,
   sharedStatus: 'offline',
   sharedPending: {},
-  receivedSharedLibraries: { shortcuts: false, notes: false, recents: false, songs: false },
+  receivedSharedLibraries: { shortcuts: false, notes: false, recents: false, songs: false, photos: false },
   sharedClientId: `bible-${Math.random().toString(36).slice(2, 10)}`,
 };
+let photoSlideTimer = null;
 
 function loadStored(key, fallback) {
   try {
@@ -106,6 +118,169 @@ function getDisplayChannel() {
   }
   return state.displayChannel;
 }
+const firebaseConfig = {
+  apiKey: "AIzaSyDIqSg2NVvw7KxKWCrj7DwfAKkczq5JU8A",
+  authDomain: "songslyrics-85692.firebaseapp.com",
+  projectId: "songslyrics-85692",
+  storageBucket: "songslyrics-85692.firebasestorage.app",
+  messagingSenderId: "639681309688",
+  appId: "1:639681309688:web:fb06125040c3299c54c40d",
+  measurementId: "G-MT012Q3TJJ"
+};
+const firebaseBackend = {
+  ready: false,
+  disabled: false,
+  firestore: null,
+  storage: null,
+  docRef: null,
+  api: null,
+};
+function firebaseSectionKey(kind) {
+  return `${kind}UpdatedAt`;
+}
+async function prepareFirebasePhotos(items) {
+  const photos = Array.isArray(items) ? items : [];
+  if (!firebaseBackend.ready || !firebaseBackend.storage || !firebaseBackend.api?.storageApi) {
+    return photos;
+  }
+  const { ref, uploadString, getDownloadURL } = firebaseBackend.api.storageApi;
+  const prepared = [];
+  for (const photo of photos) {
+    if (photo.dataUrl && !photo.url) {
+      try {
+        const photoRef = ref(firebaseBackend.storage, `church-bible/photos/${photo.id || makeId()}.jpg`);
+        await uploadString(photoRef, photo.dataUrl, 'data_url');
+        const url = await getDownloadURL(photoRef);
+        prepared.push({ ...photo, url, dataUrl: '' });
+        continue;
+      } catch {}
+    }
+    prepared.push(photo);
+  }
+  const jsonSize = JSON.stringify(prepared).length;
+  if (jsonSize > 850000) {
+    return prepared.map(photo => photo.url ? { ...photo, dataUrl: '' } : { ...photo, dataUrl: '', firebaseImageMissing: true });
+  }
+  return prepared;
+}
+async function firebaseSetSection(kind, value, updatedAt) {
+  if (!firebaseBackend.ready || firebaseBackend.disabled) return;
+  try {
+    let cleanValue = value;
+    if (kind === 'photos') cleanValue = await prepareFirebasePhotos(value);
+    if (kind === 'display' && value?.type === 'photos') {
+      cleanValue = { ...value, photos: await prepareFirebasePhotos(value.photos || []) };
+    }
+    await firebaseBackend.api.setDoc(firebaseBackend.docRef, {
+      [kind]: cleanValue,
+      [firebaseSectionKey(kind)]: Number(updatedAt) || Date.now(),
+    }, { merge: true });
+  } catch (error) {
+    if (String(error?.code || error).includes('permission')) firebaseBackend.disabled = true;
+  }
+}
+function applyFirebaseLibrary(kind, items, updatedAt) {
+  if (!Array.isArray(items)) return false;
+  const config = {
+    shortcuts: ['bible-shortcuts', saveShortcutsLocal],
+    notes: ['bible-notes', saveNotesLocal],
+    recents: ['bible-recent-verses', saveRecentsLocal],
+    songs: ['bible-songs', saveSongsLocal],
+    photos: ['bible-photos', savePhotosLocal],
+  }[kind];
+  if (!config) return false;
+  const [storageKey, saveLocal] = config;
+  if (Number(updatedAt || 0) <= libraryUpdatedAt(storageKey)) return false;
+  saveLocal(items, Number(updatedAt || Date.now()));
+  const routeName = parseHash().name;
+  if (routeName === 'display' && kind === 'photos' && readDisplayState().type === 'photos') renderDisplayPayload(readDisplayState());
+  else if (routeName === 'home' && !state.shortcutModal && !state.noteModal) renderHome();
+  else if (routeName === 'songs' && !state.songModal) renderSongs();
+  else if (routeName === 'photos' && !state.photoModal) renderPhotos();
+  return true;
+}
+function applyFirebaseSnapshot(data) {
+  if (!data) return false;
+  let applied = false;
+  ['shortcuts', 'notes', 'recents', 'songs', 'photos'].forEach(kind => {
+    if (applyFirebaseLibrary(kind, data[kind], data[firebaseSectionKey(kind)])) applied = true;
+  });
+  if (data.display && Number(data.displayUpdatedAt || 0) > Number(readDisplayState().updatedAt || 0)) {
+    receiveSharedDisplay({ ...data.display, updatedAt: Number(data.displayUpdatedAt || Date.now()) });
+    applied = true;
+  }
+  if (data.church && Number(data.churchUpdatedAt || 0) > libraryUpdatedAt('bible-church-settings')) {
+    saveChurchSettingsLocal(data.church, Number(data.churchUpdatedAt || Date.now()));
+    if (parseHash().name === 'display') renderDisplayPayload(readDisplayState());
+    else if (parseHash().name === 'settings') renderSettings();
+    applied = true;
+  }
+  return applied;
+}
+async function pushNewerLocalSections(data = {}) {
+  const libraries = {
+    shortcuts: ['bible-shortcuts', state.shortcuts],
+    notes: ['bible-notes', state.notes],
+    recents: ['bible-recent-verses', state.recents],
+    songs: ['bible-songs', state.songs],
+    photos: ['bible-photos', state.photos],
+  };
+  for (const [kind, [storageKey, items]] of Object.entries(libraries)) {
+    const localAt = libraryUpdatedAt(storageKey);
+    if (localAt > Number(data[firebaseSectionKey(kind)] || 0)) await firebaseSetSection(kind, items, localAt);
+  }
+  const display = readDisplayState();
+  if (Number(display.updatedAt || 0) > Number(data.displayUpdatedAt || 0)) await firebaseSetSection('display', display, display.updatedAt);
+  const churchAt = libraryUpdatedAt('bible-church-settings');
+  if (churchAt > Number(data.churchUpdatedAt || 0)) await firebaseSetSection('church', state.church, churchAt);
+}
+async function initFirebaseBackend() {
+  if (firebaseBackend.ready || firebaseBackend.disabled) return;
+  try {
+    const [appModule, firestoreModule, storageModule, authModule] = await Promise.all([
+      import('https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js'),
+      import('https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js'),
+      import('https://www.gstatic.com/firebasejs/10.12.5/firebase-storage.js'),
+      import('https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js'),
+    ]);
+    const firebaseApp = appModule.initializeApp(firebaseConfig);
+    try {
+      const auth = authModule.getAuth(firebaseApp);
+      const signIn = authModule.signInAnonymously(auth).catch(() => null);
+      await Promise.race([
+        signIn,
+        new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    } catch {}
+    const firestore = firestoreModule.getFirestore(firebaseApp);
+    const storage = storageModule.getStorage(firebaseApp);
+    firebaseBackend.firestore = firestore;
+    firebaseBackend.storage = storage;
+    firebaseBackend.docRef = firestoreModule.doc(firestore, 'churchBible', 'shared');
+    firebaseBackend.api = {
+      setDoc: firestoreModule.setDoc,
+      storageApi: {
+        ref: storageModule.ref,
+        uploadString: storageModule.uploadString,
+        getDownloadURL: storageModule.getDownloadURL,
+      },
+    };
+    firebaseBackend.ready = true;
+    if (parseHash().name === 'settings') renderSettings();
+    firestoreModule.onSnapshot(firebaseBackend.docRef, snapshot => {
+      const data = snapshot.exists() ? snapshot.data() : {};
+      applyFirebaseSnapshot(data);
+      pushNewerLocalSections(data);
+    }, () => {
+      firebaseBackend.disabled = true;
+      if (parseHash().name === 'settings') renderSettings();
+    });
+  } catch {
+    firebaseBackend.disabled = true;
+    if (parseHash().name === 'settings') renderSettings();
+  }
+}
+
 function readDisplayState() {
   return loadStored('bible-display-state', { items: [], updatedAt: 0 });
 }
@@ -117,6 +292,8 @@ const SHARED_SHORTCUTS_TOPIC = `${SHARED_TOPIC_ROOT}/shortcuts`;
 const SHARED_NOTES_TOPIC = `${SHARED_TOPIC_ROOT}/notes`;
 const SHARED_RECENTS_TOPIC = `${SHARED_TOPIC_ROOT}/recents`;
 const SHARED_SONGS_TOPIC = `${SHARED_TOPIC_ROOT}/songs`;
+const SHARED_PHOTOS_TOPIC = `${SHARED_TOPIC_ROOT}/photos`;
+const SHARED_CHURCH_TOPIC = `${SHARED_TOPIC_ROOT}/church`;
 const SHARED_DISPLAY_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
 
 function sharedStatusLabel() {
@@ -131,7 +308,7 @@ function updateSharedStatusUi() {
 function receiveSharedDisplay(message) {
   if (!message || typeof message !== 'object' || !Array.isArray(message.items)) return;
   const current = readDisplayState();
-  if (Number(message.updatedAt || 0) < Number(current.updatedAt || 0)) return;
+  if (Number(message.updatedAt || 0) <= Number(current.updatedAt || 0)) return;
   saveStored('bible-display-state', message);
   if (parseHash().name === 'display') renderDisplayPayload(message);
   else if (document.querySelector('[data-preview-panel]')) refreshPreviewPanel();
@@ -162,6 +339,7 @@ function publishShortcuts() {
     updatedAt: libraryUpdatedAt('bible-shortcuts'),
     sourceId: state.sharedClientId,
   }, 'shortcuts');
+  firebaseSetSection('shortcuts', state.shortcuts, libraryUpdatedAt('bible-shortcuts'));
 }
 function saveNotesLocal(items, updatedAt = Date.now()) {
   state.notes = items;
@@ -174,6 +352,7 @@ function publishNotes() {
     updatedAt: libraryUpdatedAt('bible-notes'),
     sourceId: state.sharedClientId,
   }, 'notes');
+  firebaseSetSection('notes', state.notes, libraryUpdatedAt('bible-notes'));
 }
 function saveRecentsLocal(items, updatedAt = Date.now()) {
   state.recents = items;
@@ -186,6 +365,7 @@ function publishRecents() {
     updatedAt: libraryUpdatedAt('bible-recent-verses'),
     sourceId: state.sharedClientId,
   }, 'recents');
+  firebaseSetSection('recents', state.recents, libraryUpdatedAt('bible-recent-verses'));
 }
 function saveSongsLocal(items, updatedAt = Date.now()) {
   state.songs = items;
@@ -198,6 +378,51 @@ function publishSongs() {
     updatedAt: libraryUpdatedAt('bible-songs'),
     sourceId: state.sharedClientId,
   }, 'songs');
+  firebaseSetSection('songs', state.songs, libraryUpdatedAt('bible-songs'));
+}
+function savePhotosLocal(items, updatedAt = Date.now()) {
+  state.photos = items;
+  saveStored('bible-photos', items);
+  localStorage.setItem('bible-photos-updated-at', String(updatedAt));
+}
+function publishPhotos() {
+  publishSharedMessage(SHARED_PHOTOS_TOPIC, {
+    items: state.photos,
+    updatedAt: libraryUpdatedAt('bible-photos'),
+    sourceId: state.sharedClientId,
+  }, 'photos');
+  firebaseSetSection('photos', state.photos, libraryUpdatedAt('bible-photos'));
+}
+function normalizeChurchSettings(value = state.church) {
+  const themes = ['classic', 'xbox', 'midnight', 'royal', 'violet'];
+  return {
+    churchName: String(value?.churchName || '').trim().slice(0, 90),
+    logo: String(value?.logo || ''),
+    theme: themes.includes(value?.theme) ? value.theme : 'classic',
+  };
+}
+function saveChurchSettingsLocal(value, updatedAt = Date.now()) {
+  state.church = normalizeChurchSettings(value);
+  saveStored('bible-church-settings', state.church);
+  localStorage.setItem('bible-church-settings-updated-at', String(updatedAt));
+}
+function publishChurchSettings() {
+  publishSharedMessage(SHARED_CHURCH_TOPIC, {
+    settings: state.church,
+    updatedAt: libraryUpdatedAt('bible-church-settings'),
+    sourceId: state.sharedClientId,
+  }, 'church');
+  firebaseSetSection('church', state.church, libraryUpdatedAt('bible-church-settings'));
+}
+function receiveSharedChurchSettings(message) {
+  if (!message || !message.settings) return;
+  state.receivedChurchSettings = true;
+  if (message.sourceId === state.sharedClientId) return;
+  if (Number(message.updatedAt || 0) < libraryUpdatedAt('bible-church-settings')) return;
+  saveChurchSettingsLocal(message.settings, Number(message.updatedAt || Date.now()));
+  const routeName = parseHash().name;
+  if (routeName === 'settings') renderSettings();
+  else if (routeName === 'display') renderDisplayPayload(readDisplayState());
 }
 function receiveSharedLibrary(kind, message) {
   if (!message || !Array.isArray(message.items)) return;
@@ -206,6 +431,7 @@ function receiveSharedLibrary(kind, message) {
     notes: ['bible-notes', saveNotesLocal],
     recents: ['bible-recent-verses', saveRecentsLocal],
     songs: ['bible-songs', saveSongsLocal],
+    photos: ['bible-photos', savePhotosLocal],
   }[kind];
   if (!config) return;
   const [storageKey, saveLocal] = config;
@@ -214,8 +440,10 @@ function receiveSharedLibrary(kind, message) {
   if (Number(message.updatedAt || 0) < libraryUpdatedAt(storageKey)) return;
   saveLocal(message.items, Number(message.updatedAt || Date.now()));
   const routeName = parseHash().name;
-  if (routeName === 'home' && !state.shortcutModal && !state.noteModal) renderHome();
+  if (routeName === 'display' && kind === 'photos' && readDisplayState().type === 'photos') renderDisplayPayload(readDisplayState());
+  else if (routeName === 'home' && !state.shortcutModal && !state.noteModal) renderHome();
   else if (routeName === 'songs' && !state.songModal) renderSongs();
+  else if (routeName === 'photos' && !state.photoModal) renderPhotos();
 }
 function seedSharedLibraries() {
   setTimeout(() => {
@@ -224,6 +452,8 @@ function seedSharedLibraries() {
     if (!state.receivedSharedLibraries.notes) publishNotes();
     if (!state.receivedSharedLibraries.recents) publishRecents();
     if (!state.receivedSharedLibraries.songs) publishSongs();
+    if (!state.receivedSharedLibraries.photos) publishPhotos();
+    if (!state.receivedChurchSettings) publishChurchSettings();
   }, 5000);
 }
 function connectSharedDisplay() {
@@ -241,12 +471,13 @@ function connectSharedDisplay() {
     client.on('connect', () => {
       state.sharedStatus = 'online';
       updateSharedStatusUi();
-      [SHARED_DISPLAY_TOPIC, SHARED_SHORTCUTS_TOPIC, SHARED_NOTES_TOPIC, SHARED_RECENTS_TOPIC, SHARED_SONGS_TOPIC].forEach(topic => client.subscribe(topic, { qos: 1 }));
+      [SHARED_DISPLAY_TOPIC, SHARED_SHORTCUTS_TOPIC, SHARED_NOTES_TOPIC, SHARED_RECENTS_TOPIC, SHARED_SONGS_TOPIC, SHARED_PHOTOS_TOPIC, SHARED_CHURCH_TOPIC].forEach(topic => client.subscribe(topic, { qos: 1 }));
       Object.values(state.sharedPending).forEach(pending => {
         client.publish(pending.topic, JSON.stringify(pending.message), { qos: 1, retain: true });
       });
       state.sharedPending = {};
-      state.receivedSharedLibraries = { shortcuts: false, notes: false, recents: false, songs: false };
+      state.receivedSharedLibraries = { shortcuts: false, notes: false, recents: false, songs: false, photos: false };
+      state.receivedChurchSettings = false;
       seedSharedLibraries();
     });
     client.on('message', (topic, packet) => {
@@ -257,6 +488,8 @@ function connectSharedDisplay() {
         else if (topic === SHARED_NOTES_TOPIC) receiveSharedLibrary('notes', message);
         else if (topic === SHARED_RECENTS_TOPIC) receiveSharedLibrary('recents', message);
         else if (topic === SHARED_SONGS_TOPIC) receiveSharedLibrary('songs', message);
+        else if (topic === SHARED_PHOTOS_TOPIC) receiveSharedLibrary('photos', message);
+        else if (topic === SHARED_CHURCH_TOPIC) receiveSharedChurchSettings(message);
       } catch {}
     });
     client.on('close', () => {
@@ -278,6 +511,7 @@ function publishDisplay(payload) {
   saveStored('bible-display-state', message);
   getDisplayChannel()?.postMessage(message);
   publishSharedDisplay(message);
+  firebaseSetSection('display', message, message.updatedAt);
   if (parseHash().name === 'display') renderDisplayPayload(message);
   else if (document.querySelector('[data-preview-panel]')) refreshPreviewPanel();
 }
@@ -489,10 +723,16 @@ function previewPanelHtml() {
   const items = payload.items || [];
   const notes = payload.type === 'notes' && Array.isArray(payload.notes) ? payload.notes : [];
   const song = payload.type === 'song' && payload.song ? payload.song : null;
+  const photos = payload.type === 'photos' ? resolvePayloadPhotos(payload) : [];
   const first = items[0];
   let title = 'Live preview';
   let body = '<p class="preview-empty">Nothing is on the second screen yet.</p>';
-  if (song) {
+  if (photos.length) {
+    const index = clamp(Number(payload.photoIndex) || 0, 0, photos.length - 1);
+    const photo = photos[index];
+    title = photo.name || 'Photo on screen';
+    body = `<div class="preview-photo-inline"><img src="${escapeAttr(photo.dataUrl || photo.url)}" alt="${escapeAttr(photo.name || 'Photo')}"></div><p class="preview-subtext">${index + 1} of ${photos.length}${payload.autoSlides ? ' • auto slides' : ''}</p>`;
+  } else if (song) {
     const sections = Array.isArray(song.sections) ? song.sections : [];
     title = song.title || 'Song on screen';
     body = `<p class="preview-reference">${escapeHtml(song.title || 'Song')}</p><p class="preview-text note-preview-text">${escapeHtml(summarizeText(sections.map(section => section.lyrics).join('\n'), 165))}</p><p class="preview-subtext">${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p>`;
@@ -526,7 +766,9 @@ function previewPanelHtml() {
 
 function refreshPreviewPanel() {
   const panel = document.querySelector('[data-preview-panel]');
-  if (panel) panel.outerHTML = previewPanelHtml();
+  if (!panel) return;
+  if (panel.classList.contains('photo-preview-panel')) panel.outerHTML = photoPreviewPanelHtml();
+  else panel.outerHTML = previewPanelHtml();
 }
 function stepDisplayVerse(delta) {
   const current = inferDisplayRef();
@@ -570,6 +812,7 @@ function menuHtml() {
         <button class="menu-item" type="button" data-action="goto-shortcuts"><span>Shortcut verses</span><small>add or edit</small></button>
         <button class="menu-item" type="button" data-action="goto-notes"><span>Prayer notes</span><small>show on screen</small></button>
         <button class="menu-item" type="button" data-action="goto-songs"><span>Songs</span><small>lyrics and projection</small></button>
+        <button class="menu-item" type="button" data-action="goto-photos"><span>Photos</span><small>slides and projection</small></button>
         <button class="menu-item" type="button" data-action="goto-settings"><span>Settings</span><small>storage details</small></button>
       </aside>
     </div>`;
@@ -649,14 +892,62 @@ function projectionSizeClass(items) {
   if (characters < 2100) return 'size-compact';
   return 'size-dense';
 }
+function resolvePayloadPhotos(payload) {
+  const rawPhotos = Array.isArray(payload?.photos) ? payload.photos : [];
+  return rawPhotos.map(photo => {
+    const local = state.photos.find(item => item.id === photo?.id);
+    return {
+      ...photo,
+      dataUrl: photo?.dataUrl || local?.dataUrl || '',
+      url: photo?.url || local?.url || '',
+    };
+  }).filter(photo => photo && (photo.dataUrl || photo.url));
+}
 function renderDisplayPayload(payload) {
   document.title = 'Bible Display';
+  const themeClass = projectionThemeClass();
   const items = payload?.items || [];
+  if (payload?.type !== 'photos' && photoSlideTimer) {
+    clearTimeout(photoSlideTimer);
+    photoSlideTimer = null;
+  }
+  if (payload?.type === 'photos') {
+    const photos = resolvePayloadPhotos(payload);
+    if (!photos.length) {
+      app.innerHTML = `<main class="projection-screen projection-waiting ${themeClass}">${projectionBrandingHtml(true)}</main>`;
+      return;
+    }
+    const index = clamp(Number(payload.photoIndex) || 0, 0, photos.length - 1);
+    const photo = photos[index];
+    const src = photo.dataUrl || photo.url;
+    app.innerHTML = `
+      <main class="projection-screen projection-photo-screen ${themeClass}">
+        <div class="display-local-controls">
+          <button type="button" data-action="font-down" aria-label="Smaller text">A−</button>
+          <button type="button" data-action="font-up" aria-label="Larger text">A+</button>
+          <button type="button" data-action="toggle-fullscreen" aria-label="Fullscreen">Full</button>
+        </div>
+        ${projectionBrandingHtml()}
+        <div class="projection-photo-stage">
+          <img src="${escapeAttr(src)}" alt="${escapeAttr(photo.name || 'Photo')}">
+          ${photo.name ? `<div class="projection-photo-caption"><strong>${escapeHtml(photo.name)}</strong><span>${index + 1} / ${photos.length}</span></div>` : ''}
+        </div>
+      </main>`;
+    if (payload.autoSlides && photos.length > 1) {
+      clearTimeout(photoSlideTimer);
+      const duration = Math.max(3000, Number(payload.slideDuration) || 7000);
+      photoSlideTimer = setTimeout(() => {
+        if (parseHash().name !== 'display') return;
+        renderDisplayPayload({ ...payload, photoIndex: (index + 1) % photos.length });
+      }, duration);
+    }
+    return;
+  }
   if (payload?.type === 'song') {
     const song = payload.song || {};
     const sections = Array.isArray(song.sections) ? song.sections.filter(section => section && section.lyrics) : [];
     if (!sections.length) {
-      app.innerHTML = `<main class="projection-screen projection-waiting"><div class="waiting-mark">✝</div><h1>Bible</h1></main>`;
+      app.innerHTML = `<main class="projection-screen projection-waiting ${themeClass}">${projectionBrandingHtml(true)}</main>`;
       return;
     }
     const lyricsLength = sections.reduce((total, section) => total + String(section.lyrics || '').length, 0);
@@ -667,12 +958,13 @@ function renderDisplayPayload(payload) {
         <p>${escapeHtml(section.lyrics || '')}</p>
       </section>`).join('');
     app.innerHTML = `
-      <main class="projection-screen projection-song-screen ${density}">
+      <main class="projection-screen projection-song-screen ${density} ${themeClass}">
         <div class="display-local-controls">
           <button type="button" data-action="font-down" aria-label="Smaller text">A−</button>
           <button type="button" data-action="font-up" aria-label="Larger text">A+</button>
           <button type="button" data-action="toggle-fullscreen" aria-label="Fullscreen">Full</button>
         </div>
+        ${projectionBrandingHtml()}
         <div class="projection-song-content">
           <h2 class="projection-song-title">${escapeHtml(song.title || 'Song')}</h2>
           ${sectionCards}
@@ -683,7 +975,7 @@ function renderDisplayPayload(payload) {
   if (payload?.type === 'notes') {
     const notes = Array.isArray(payload.notes) ? payload.notes : [];
     if (!notes.length) {
-      app.innerHTML = `<main class="projection-screen projection-waiting"><div class="waiting-mark">✝</div><h1>Bible</h1></main>`;
+      app.innerHTML = `<main class="projection-screen projection-waiting ${themeClass}">${projectionBrandingHtml(true)}</main>`;
       return;
     }
     const cards = notes.map(note => `
@@ -694,26 +986,26 @@ function renderDisplayPayload(payload) {
         ${note.address ? `<div class="projection-note-address">${escapeHtml(note.address)}</div>` : ''}
       </article>`).join('');
     app.innerHTML = `
-      <main class="projection-screen projection-notes-screen notes-${Math.min(notes.length, 3)}">
+      <main class="projection-screen projection-notes-screen notes-${Math.min(notes.length, 3)} ${themeClass}">
         <div class="display-local-controls">
           <button type="button" data-action="font-down" aria-label="Smaller text">A−</button>
           <button type="button" data-action="font-up" aria-label="Larger text">A+</button>
           <button type="button" data-action="toggle-fullscreen" aria-label="Fullscreen">Full</button>
         </div>
+        ${projectionBrandingHtml()}
         <div class="projection-notes-content">${cards}</div>
       </main>`;
     return;
   }
   if (!items.length) {
     app.innerHTML = `
-      <main class="projection-screen projection-waiting">
+      <main class="projection-screen projection-waiting ${themeClass}">
         <div class="display-local-controls">
           <button type="button" data-action="font-down" aria-label="Smaller text">A−</button>
           <button type="button" data-action="font-up" aria-label="Larger text">A+</button>
           <button type="button" data-action="toggle-fullscreen" aria-label="Fullscreen">Full</button>
         </div>
-        <div class="waiting-mark">✝</div>
-        <h1>Bible</h1>
+        ${projectionBrandingHtml(true)}
       </main>`;
     return;
   }
@@ -724,12 +1016,13 @@ function renderDisplayPayload(payload) {
       <p class="projection-en">${escapeHtml(item.english)}</p>
     </article>`).join('');
   app.innerHTML = `
-    <main class="projection-screen ${projectionSizeClass(items)}">
+    <main class="projection-screen ${projectionSizeClass(items)} ${themeClass}">
       <div class="display-local-controls">
         <button type="button" data-action="font-down" aria-label="Smaller text">A−</button>
         <button type="button" data-action="font-up" aria-label="Larger text">A+</button>
         <button type="button" data-action="toggle-fullscreen" aria-label="Fullscreen">Full</button>
       </div>
+      ${projectionBrandingHtml()}
       <div class="projection-content">${cards}</div>
     </main>`;
 }
@@ -963,6 +1256,8 @@ function handleNoteSubmit(form) {
 }
 
 
+const TELUGU_BROWSE_LETTERS = Array.from('అఆఇఈఉఊఎఏఐఒఓకఖగఘచజడతదధనపఫబభమయరలవశషసహ');
+const ENGLISH_BROWSE_LETTERS = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
 function normalizeSongSections(sections) {
   return (Array.isArray(sections) ? sections : []).map((section, index) => ({
     id: section?.id || makeId(),
@@ -970,22 +1265,48 @@ function normalizeSongSections(sections) {
     lyrics: String(section?.lyrics || '').trim(),
   })).filter(section => section.lyrics);
 }
+function songLanguage(song) {
+  const explicit = String(song?.language || '').toLowerCase();
+  if (explicit.startsWith('te')) return 'telugu';
+  if (explicit.startsWith('en')) return 'english';
+  const text = `${song?.title || ''} ${(song?.sections || []).map(section => section.lyrics || '').join(' ')}`;
+  return /[\u0c00-\u0c7f]/.test(text) ? 'telugu' : 'english';
+}
+function songCategory(song) {
+  return String(song?.category || 'General').trim() || 'General';
+}
+function songSearchText(song) {
+  return `${song.title || ''} ${songCategory(song)} ${(song.sections || []).map(section => `${section.label || ''} ${section.lyrics || ''}`).join(' ')}`.toLocaleLowerCase();
+}
+function filteredSongs() {
+  const query = normalizeSpaces(state.songSearch || '').toLocaleLowerCase();
+  return state.songs.filter(song => {
+    if (query && !songSearchText(song).includes(query)) return false;
+    if (state.songCategory !== 'all' && songCategory(song) !== state.songCategory) return false;
+    if (state.songLetter !== 'all') {
+      const first = normalizeSpaces(String(song.title || '')).charAt(0).toLocaleUpperCase();
+      if (first !== String(state.songLetter).toLocaleUpperCase()) return false;
+    }
+    return true;
+  });
+}
+function songCategories() {
+  return [...new Set(state.songs.map(songCategory))].sort((a, b) => a.localeCompare(b));
+}
+function saveRecentSongs() {
+  state.recentSongs = state.recentSongs.slice(0, 10);
+  saveStored('bible-recent-songs', state.recentSongs);
+}
+function recordRecentSong(songId) {
+  if (!songId) return;
+  state.recentSongs = [songId, ...state.recentSongs.filter(id => id !== songId)].slice(0, 10);
+  saveRecentSongs();
+}
 function songModalHtml() {
   if (!state.songModal) return '';
   const modal = state.songModal;
   const sections = Array.isArray(modal.sections) && modal.sections.length ? modal.sections : [{ id: makeId(), label: 'Chorus', lyrics: '' }];
-  const parts = sections.map((section, index) => `
-    <div class="song-part-editor" data-song-part>
-      <div class="song-part-head">
-        <label class="field-label">Part name
-          <input name="partLabel" value="${escapeAttr(section.label || `Part ${index + 1}`)}" placeholder="Chorus, Verse 1, Bridge" autocomplete="off">
-        </label>
-        <button class="song-remove-part" type="button" data-action="song-remove-part" aria-label="Remove lyrics part">×</button>
-      </div>
-      <label class="field-label">Lyrics
-        <textarea name="partLyrics" rows="5" placeholder="Type this song part lyrics">${escapeHtml(section.lyrics || '')}</textarea>
-      </label>
-    </div>`).join('');
+  const parts = sections.map((section, index) => songPartEditorHtml(section, index)).join('');
   return `
     <div class="modal-backdrop" data-song-modal-backdrop>
       <form class="shortcut-modal song-modal" data-song-form aria-label="Song lyrics editor">
@@ -993,6 +1314,14 @@ function songModalHtml() {
         <label class="field-label">Song name
           <input name="title" required value="${escapeAttr(modal.title || '')}" placeholder="Song name" autocomplete="off">
         </label>
+        <div class="picker-select-row">
+          <label class="field-label">Language
+            <select name="language">${optionsHtml(['english', 'telugu'], modal.language || 'english', value => value === 'telugu' ? 'Telugu' : 'English')}</select>
+          </label>
+          <label class="field-label">Category
+            <input name="category" value="${escapeAttr(modal.category || '')}" placeholder="Worship, Praise, Christmas" autocomplete="off">
+          </label>
+        </div>
         <div class="song-parts-list" data-song-parts>${parts}</div>
         <button class="button secondary-light add-passage-button" type="button" data-action="song-add-part">+ Add lyrics part</button>
         <p class="modal-help">Add lyrics part by part — for example Chorus, Verse 1, Verse 2, or Bridge.</p>
@@ -1006,10 +1335,14 @@ function songModalHtml() {
 function openSongEditor(song = null) {
   state.songModal = song ? {
     ...song,
+    language: songLanguage(song),
+    category: songCategory(song),
     sections: (song.sections || []).map(section => ({ ...section })),
   } : {
     id: null,
     title: '',
+    language: 'english',
+    category: '',
     sections: [{ id: makeId(), label: 'Chorus', lyrics: '' }],
   };
   renderSongs();
@@ -1019,6 +1352,8 @@ function captureSongModal() {
   const form = document.querySelector('[data-song-form]');
   if (!form || !state.songModal) return;
   state.songModal.title = form.querySelector('input[name="title"]')?.value || '';
+  state.songModal.language = form.querySelector('select[name="language"]')?.value || 'english';
+  state.songModal.category = form.querySelector('input[name="category"]')?.value || '';
   state.songModal.sections = [...form.querySelectorAll('[data-song-part]')].map((part, index) => ({
     id: state.songModal.sections?.[index]?.id || makeId(),
     label: part.querySelector('input[name="partLabel"]')?.value || `Part ${index + 1}`,
@@ -1045,19 +1380,25 @@ function sendSongToDisplay(song, sectionId = null) {
     showToast('Add lyrics before showing this song');
     return;
   }
+  recordRecentSong(song.id);
   publishDisplay({
     type: 'song',
     items: [],
     song: {
       id: song.id || makeId(),
       title: String(song.title || 'Song').trim() || 'Song',
+      language: songLanguage(song),
+      category: songCategory(song),
       sections,
     },
   });
+  if (parseHash().name === 'songs' && !state.songModal) renderSongs();
   showToast(sectionId ? 'Song part sent to second screen' : 'Song sent to second screen');
 }
 function handleSongSubmit(form) {
   const title = String(form.querySelector('input[name="title"]')?.value || '').trim();
+  const language = String(form.querySelector('select[name="language"]')?.value || 'english').trim();
+  const category = String(form.querySelector('input[name="category"]')?.value || '').trim() || 'General';
   const sections = [...form.querySelectorAll('[data-song-part]')].map((part, index) => ({
     id: state.songModal?.sections?.[index]?.id || makeId(),
     label: String(part.querySelector('input[name="partLabel"]')?.value || '').trim() || `Part ${index + 1}`,
@@ -1074,6 +1415,8 @@ function handleSongSubmit(form) {
   const song = {
     id: state.songModal?.id || makeId(),
     title,
+    language,
+    category,
     sections,
     updatedAt: Date.now(),
   };
@@ -1090,42 +1433,470 @@ function handleSongSubmit(form) {
   renderSongs();
   showToast('Song saved');
 }
+function songCardHtml(song) {
+  const sections = normalizeSongSections(song.sections);
+  const language = songLanguage(song);
+  const partRows = sections.map(section => `
+    <div class="song-part-row">
+      <div><strong>${escapeHtml(section.label)}</strong><span>${escapeHtml(summarizeText(section.lyrics, 82))}</span></div>
+      <button type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}">Show</button>
+    </div>`).join('');
+  return `
+    <article class="song-card ${language}-song-card">
+      <div class="song-card-head">
+        <div><h3>${escapeHtml(song.title || 'Song')}</h3><p>${escapeHtml(songCategory(song))} • ${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p></div>
+        <button class="song-show-button" type="button" data-song-show="${escapeAttr(song.id)}">Show</button>
+      </div>
+      <div class="song-parts-preview">${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}</div>
+      <div class="song-actions">
+        <button type="button" data-song-edit="${escapeAttr(song.id)}">Edit</button>
+        <button type="button" data-song-delete="${escapeAttr(song.id)}">Delete</button>
+      </div>
+    </article>`;
+}
+function songsLanguageSection(language, songs) {
+  const title = language === 'telugu' ? 'Telugu songs' : 'English songs';
+  const subtitle = language === 'telugu' ? 'తెలుగు పాటలు' : 'English lyrics';
+  return `
+    <section class="song-language-section ${language}-songs-section">
+      <div class="song-language-head"><h3>${title}</h3><span>${subtitle} • ${songs.length}</span></div>
+      <div class="songs-grid">${songs.map(songCardHtml).join('') || '<div class="empty-state small-empty">No matching songs.</div>'}</div>
+    </section>`;
+}
+function normalizeImportedSong(raw, index) {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = String(raw.title || raw.name || raw.song || '').trim();
+  if (!title) return null;
+  const languageText = String(raw.language || raw.lang || '').toLowerCase();
+  const language = languageText.startsWith('te') ? 'telugu' : languageText.startsWith('en') ? 'english' : (/[\u0c00-\u0c7f]/.test(title) ? 'telugu' : 'english');
+  const category = String(raw.category || raw.group || 'General').trim() || 'General';
+  let sourceSections = raw.sections || raw.parts || raw.lyricsParts || raw.lyrics || [];
+  let sections = [];
+  if (Array.isArray(sourceSections)) {
+    sections = sourceSections.map((section, sectionIndex) => {
+      if (typeof section === 'string') return { label: `Part ${sectionIndex + 1}`, lyrics: section };
+      return {
+        label: String(section?.label || section?.name || section?.title || `Part ${sectionIndex + 1}`),
+        lyrics: String(section?.lyrics || section?.text || section?.content || ''),
+      };
+    });
+  } else if (sourceSections && typeof sourceSections === 'object') {
+    sections = Object.entries(sourceSections).map(([label, lyrics]) => ({ label, lyrics: String(lyrics || '') }));
+  } else if (typeof sourceSections === 'string') {
+    sections = sourceSections.split(/\n\s*\n/).map((lyrics, sectionIndex) => ({ label: sectionIndex ? `Part ${sectionIndex + 1}` : 'Chorus', lyrics }));
+  }
+  sections = sections.map((section, sectionIndex) => ({
+    id: makeId(),
+    label: String(section.label || `Part ${sectionIndex + 1}`).trim() || `Part ${sectionIndex + 1}`,
+    lyrics: String(section.lyrics || '').trim(),
+  })).filter(section => section.lyrics);
+  if (!sections.length) return null;
+  return {
+    id: makeId(),
+    title,
+    language,
+    category,
+    sections,
+    updatedAt: Date.now() + index,
+  };
+}
+async function handleSongImportFile(file) {
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    const rawSongs = Array.isArray(parsed) ? parsed : Array.isArray(parsed.songs) ? parsed.songs : [parsed];
+    const imported = rawSongs.map(normalizeImportedSong).filter(Boolean);
+    if (!imported.length) {
+      showToast('No valid songs found in JSON');
+      return;
+    }
+    if (!confirm(`Add ${imported.length} imported song${imported.length === 1 ? '' : 's'} to the Songs section?`)) {
+      showToast('Song import cancelled');
+      return;
+    }
+    const existing = new Set(state.songs.map(song => `${songLanguage(song)}:${normalizeSpaces(song.title || '').toLowerCase()}`));
+    const fresh = imported.filter(song => !existing.has(`${songLanguage(song)}:${normalizeSpaces(song.title).toLowerCase()}`));
+    const skipped = imported.length - fresh.length;
+    if (!fresh.length) {
+      showToast('Imported songs already exist');
+      return;
+    }
+    saveSongsLocal([...fresh, ...state.songs]);
+    publishSongs();
+    renderSongs();
+    showToast(`${fresh.length} song${fresh.length === 1 ? '' : 's'} imported${skipped ? `, ${skipped} duplicate${skipped === 1 ? '' : 's'} skipped` : ''}`);
+  } catch (error) {
+    showToast('Could not read song JSON');
+  }
+}
 function renderSongs() {
   document.title = 'Songs | Bible';
-  const cards = state.songs.map(song => {
-    const sections = normalizeSongSections(song.sections);
-    const partRows = sections.map(section => `
-      <div class="song-part-row">
-        <div><strong>${escapeHtml(section.label)}</strong><span>${escapeHtml(summarizeText(section.lyrics, 82))}</span></div>
-        <button type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}">Show</button>
-      </div>`).join('');
-    return `
-      <article class="song-card">
-        <div class="song-card-head">
-          <div><h3>${escapeHtml(song.title || 'Song')}</h3><p>${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p></div>
-          <button class="song-show-button" type="button" data-song-show="${escapeAttr(song.id)}">Show</button>
-        </div>
-        <div class="song-parts-preview">${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}</div>
-        <div class="song-actions">
-          <button type="button" data-song-edit="${escapeAttr(song.id)}">Edit</button>
-          <button type="button" data-song-delete="${escapeAttr(song.id)}">Delete</button>
-        </div>
-      </article>`;
-  }).join('');
+  const matching = filteredSongs();
+  const teluguSongs = matching.filter(song => songLanguage(song) === 'telugu');
+  const englishSongs = matching.filter(song => songLanguage(song) === 'english');
+  const categories = songCategories();
+  const validRecent = state.recentSongs.map(id => state.songs.find(song => song.id === id)).filter(Boolean).slice(0, 6);
+  const recentHtml = validRecent.length ? `
+    <section class="song-browser-strip recently-viewed-strip">
+      <div class="song-strip-title"><h3>RECENTLY VIEWED</h3><span>${validRecent.length}</span></div>
+      <div class="recent-song-row">${validRecent.map(song => `<button type="button" data-song-show="${escapeAttr(song.id)}"><strong>${escapeHtml(song.title)}</strong><span>${escapeHtml(songCategory(song))}</span></button>`).join('')}</div>
+    </section>` : '';
+  const letterButtons = ['all', ...ENGLISH_BROWSE_LETTERS, ...TELUGU_BROWSE_LETTERS].map(letter => `
+    <button type="button" class="${state.songLetter === letter ? 'active' : ''}" data-song-letter="${escapeAttr(letter)}">${letter === 'all' ? 'All' : escapeHtml(letter)}</button>`).join('');
+  const categoryButtons = ['all', ...categories].map(category => `
+    <button type="button" class="${state.songCategory === category ? 'active' : ''}" data-song-category="${escapeAttr(category)}">${category === 'all' ? 'All' : escapeHtml(category)}</button>`).join('');
   app.innerHTML = pageShell(`
     <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Songs</span></nav></div>
-    <div class="songs-layout">
-      <section class="songs-panel themed-panel">
+    <div class="songs-layout upgraded-songs-layout">
+      <section class="songs-panel themed-panel songs-library-panel">
         <div class="section-head slim">
-          <div class="section-title"><h2>Songs</h2><p>Add lyrics part by part and show them on screen 2.</p></div>
-          <button class="button compact-primary" type="button" data-action="song-add">+ Add song</button>
+          <div class="section-title"><h2>Songs</h2><p>Telugu and English lyrics, part by part, ready for screen 2.</p></div>
+          <div class="section-actions">
+            <button class="pill-control small-pill" type="button" data-action="song-import">Import JSON</button>
+            <button class="button compact-primary" type="button" data-action="song-add">+ Add song</button>
+          </div>
         </div>
-        <div class="songs-grid">${cards || '<div class="empty-state small-empty">No songs yet. Add song names and lyrics parts.</div>'}</div>
+        <input type="file" data-song-import-input accept=".json,application/json" hidden>
+        <div class="song-search-row">
+          <span class="search-icon">⌕</span>
+          <input type="search" data-song-search value="${escapeAttr(state.songSearch)}" placeholder="Search song name, lyrics, or category" autocomplete="off">
+        </div>
+        ${recentHtml}
+        <section class="song-browser-strip">
+          <div class="song-strip-title"><h3>BROWSE BY LETTER</h3></div>
+          <div class="letter-filter-row">${letterButtons}</div>
+        </section>
+        <section class="song-browser-strip">
+          <div class="song-strip-title"><h3>BROWSE BY CATEGORY</h3></div>
+          <div class="category-filter-row">${categoryButtons}</div>
+        </section>
+        <div class="songs-language-columns">
+          ${songsLanguageSection('telugu', teluguSongs)}
+          ${songsLanguageSection('english', englishSongs)}
+        </div>
       </section>
       <div class="songs-sidebar">${previewPanelHtml()}</div>
     </div>
     ${songModalHtml()}`);
 }
+
+
+function photoSrc(photo) {
+  return photo?.dataUrl || photo?.url || '';
+}
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = reject;
+    image.src = src;
+  });
+}
+function readFileDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+async function resizePhotoFile(file) {
+  const originalDataUrl = await readFileDataUrl(file);
+  const image = await loadImageElement(originalDataUrl);
+  const maxWidth = 1280;
+  const maxHeight = 1280;
+  const scale = Math.min(1, maxWidth / image.naturalWidth, maxHeight / image.naturalHeight);
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, width, height);
+  context.drawImage(image, 0, 0, width, height);
+  return {
+    dataUrl: canvas.toDataURL('image/jpeg', .78),
+    width,
+    height,
+  };
+}
+async function resizeLogoFile(file) {
+  const originalDataUrl = await readFileDataUrl(file);
+  const image = await loadImageElement(originalDataUrl);
+  const maxSize = 360;
+  const scale = Math.min(1, maxSize / image.naturalWidth, maxSize / image.naturalHeight);
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  context.clearRect(0, 0, width, height);
+  context.drawImage(image, 0, 0, width, height);
+  return canvas.toDataURL('image/png');
+}
+async function handlePhotoFiles(files) {
+  const selected = [...(files || [])].filter(file => file.type.startsWith('image/'));
+  if (!selected.length) return;
+  const added = [];
+  for (const file of selected) {
+    try {
+      const resized = await resizePhotoFile(file);
+      added.push({
+        id: makeId(),
+        name: file.name.replace(/\.[^.]+$/, '') || `Photo ${state.photos.length + added.length + 1}`,
+        ...resized,
+        crop: null,
+        updatedAt: Date.now(),
+      });
+    } catch {}
+  }
+  if (!added.length) {
+    showToast('Could not read photo');
+    return;
+  }
+  try {
+    savePhotosLocal([...added, ...state.photos]);
+    publishPhotos();
+    state.photoIndex = 0;
+    localStorage.setItem('bible-photo-index', '0');
+    renderPhotos();
+    showToast(`${added.length} photo${added.length === 1 ? '' : 's'} added`);
+  } catch {
+    showToast('Storage is full. Delete some photos first.');
+  }
+}
+function clampPhotoIndex() {
+  if (!state.photos.length) {
+    state.photoIndex = 0;
+    return 0;
+  }
+  state.photoIndex = clamp(Number(state.photoIndex) || 0, 0, state.photos.length - 1);
+  return state.photoIndex;
+}
+function currentPhoto() {
+  return state.photos[clampPhotoIndex()] || null;
+}
+function photoPreviewPanelHtml() {
+  const photo = currentPhoto();
+  const count = state.photos.length;
+  const image = photo ? `<img src="${escapeAttr(photoSrc(photo))}" alt="${escapeAttr(photo.name || 'Photo')}">` : '<div class="photo-preview-empty">No photo selected.</div>';
+  return `
+    <aside class="preview-panel photo-preview-panel" data-preview-panel>
+      <div class="panel-heading"><span>Photo preview</span><small>${count ? `${clampPhotoIndex() + 1}/${count}` : '0'}</small></div>
+      <div class="photo-preview-box">${image}</div>
+      <div class="preview-actions">
+        <button class="icon-text-button" type="button" data-action="photo-prev" ${count ? '' : 'disabled'}>‹ Prev</button>
+        <button class="icon-text-button" type="button" data-action="photo-next" ${count ? '' : 'disabled'}>Next ›</button>
+      </div>
+      <label class="photo-auto-toggle"><input type="checkbox" data-photo-auto ${state.photoAutoSlides ? 'checked' : ''}> Auto slides</label>
+      <div class="preview-actions main-actions">
+        <button class="button compact-primary" type="button" data-action="photo-show-current" ${count ? '' : 'disabled'}>Show</button>
+        <button class="button secondary-light" type="button" data-action="photos-show-slides" ${count ? '' : 'disabled'}>Slides</button>
+      </div>
+    </aside>`;
+}
+function photoCardHtml(photo, index) {
+  return `
+    <article class="photo-card ${index === clampPhotoIndex() ? 'active' : ''}">
+      <button class="photo-thumb-button" type="button" data-photo-select="${index}" aria-label="Select ${escapeAttr(photo.name || 'photo')}">
+        <img src="${escapeAttr(photoSrc(photo))}" alt="${escapeAttr(photo.name || 'Photo')}" loading="lazy">
+      </button>
+      <div class="photo-card-body">
+        <strong>${escapeHtml(photo.name || 'Photo')}</strong>
+        <div class="photo-actions">
+          <button type="button" data-photo-show="${escapeAttr(photo.id)}">Show</button>
+          <button type="button" data-photo-edit="${escapeAttr(photo.id)}">Crop</button>
+          <button type="button" data-photo-delete="${escapeAttr(photo.id)}">Delete</button>
+        </div>
+      </div>
+    </article>`;
+}
+function photoCropValue(photo) {
+  return {
+    zoom: Number(photo?.crop?.zoom) || 1,
+    x: Number(photo?.crop?.x ?? 50),
+    y: Number(photo?.crop?.y ?? 50),
+    aspect: photo?.crop?.aspect || '16:9',
+  };
+}
+function photoAspectValue(aspect, imageWidth, imageHeight) {
+  if (aspect === '4:3') return 4 / 3;
+  if (aspect === '1:1') return 1;
+  if (aspect === 'original') return imageWidth / imageHeight;
+  return 16 / 9;
+}
+function photoCropRect(imageWidth, imageHeight, crop) {
+  const target = photoAspectValue(crop.aspect, imageWidth, imageHeight);
+  let baseWidth = imageWidth;
+  let baseHeight = baseWidth / target;
+  if (baseHeight > imageHeight) {
+    baseHeight = imageHeight;
+    baseWidth = baseHeight * target;
+  }
+  const zoom = clamp(Number(crop.zoom) || 1, 1, 3);
+  const width = Math.min(imageWidth, baseWidth / zoom);
+  const height = Math.min(imageHeight, baseHeight / zoom);
+  const maxX = Math.max(0, imageWidth - width);
+  const maxY = Math.max(0, imageHeight - height);
+  return {
+    sx: maxX * clamp(Number(crop.x ?? 50), 0, 100) / 100,
+    sy: maxY * clamp(Number(crop.y ?? 50), 0, 100) / 100,
+    sw: width,
+    sh: height,
+  };
+}
+function drawPhotoCropPreview() {
+  const canvas = document.querySelector('[data-photo-crop-canvas]');
+  const image = state.photoEditorImage;
+  if (!canvas || !image || !state.photoModal) return;
+  const crop = photoCropValue(state.photoModal);
+  const rect = photoCropRect(image.naturalWidth, image.naturalHeight, crop);
+  const targetAspect = photoAspectValue(crop.aspect, image.naturalWidth, image.naturalHeight);
+  canvas.width = 760;
+  canvas.height = Math.max(220, Math.round(canvas.width / targetAspect));
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#111';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, canvas.width, canvas.height);
+}
+function photoModalHtml() {
+  if (!state.photoModal) return '';
+  const crop = photoCropValue(state.photoModal);
+  return `
+    <div class="modal-backdrop" data-photo-modal-backdrop>
+      <form class="shortcut-modal photo-modal" data-photo-form aria-label="Crop photo">
+        <div class="modal-head"><h2>Crop photo</h2><button type="button" data-action="photo-close" aria-label="Close">×</button></div>
+        <canvas data-photo-crop-canvas class="photo-crop-canvas" aria-label="Crop preview"></canvas>
+        <div class="picker-select-row photo-crop-row">
+          <label class="field-label">Shape
+            <select name="aspect" data-photo-crop="aspect">${optionsHtml(['16:9', '4:3', '1:1', 'original'], crop.aspect)}</select>
+          </label>
+          <label class="field-label">Zoom
+            <input type="range" name="zoom" data-photo-crop="zoom" min="1" max="3" step="0.05" value="${crop.zoom}">
+          </label>
+        </div>
+        <div class="picker-select-row photo-crop-row">
+          <label class="field-label">Horizontal position
+            <input type="range" name="x" data-photo-crop="x" min="0" max="100" step="1" value="${crop.x}">
+          </label>
+          <label class="field-label">Vertical position
+            <input type="range" name="y" data-photo-crop="y" min="0" max="100" step="1" value="${crop.y}">
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button class="button secondary-light" type="button" data-action="photo-close">Cancel</button>
+          <button class="button compact-primary" type="submit">Save crop</button>
+        </div>
+      </form>
+    </div>`;
+}
+function openPhotoEditor(photo) {
+  state.photoModal = { ...photo, crop: { ...photoCropValue(photo) } };
+  state.photoEditorImage = null;
+  renderPhotos();
+  loadImageElement(photoSrc(photo)).then(image => {
+    state.photoEditorImage = image;
+    drawPhotoCropPreview();
+  }).catch(() => showToast('Could not open photo'));
+}
+async function handlePhotoCropSubmit(form) {
+  if (!state.photoModal) return;
+  const photo = state.photos.find(item => item.id === state.photoModal.id);
+  if (!photo || !state.photoEditorImage) {
+    showToast('Photo is not ready yet');
+    return;
+  }
+  const crop = photoCropValue(state.photoModal);
+  const image = state.photoEditorImage;
+  const rect = photoCropRect(image.naturalWidth, image.naturalHeight, crop);
+  const outputWidth = Math.min(1400, Math.max(900, Math.round(rect.sw)));
+  const outputHeight = Math.max(1, Math.round(outputWidth * rect.sh / rect.sw));
+  const canvas = document.createElement('canvas');
+  canvas.width = outputWidth;
+  canvas.height = outputHeight;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, outputWidth, outputHeight);
+  context.drawImage(image, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, outputWidth, outputHeight);
+  photo.dataUrl = canvas.toDataURL('image/jpeg', .8);
+  photo.width = outputWidth;
+  photo.height = outputHeight;
+  photo.crop = crop;
+  photo.updatedAt = Date.now();
+  try {
+    savePhotosLocal(state.photos);
+    publishPhotos();
+    state.photoModal = null;
+    state.photoEditorImage = null;
+    renderPhotos();
+    showToast('Photo crop saved');
+  } catch {
+    showToast('Storage is full. Crop did not save.');
+  }
+}
+function sendPhotosToDisplay(photos, startIndex = 0, autoSlides = false) {
+  const clean = (photos || []).filter(photo => photoSrc(photo)).map(photo => ({
+    id: photo.id || makeId(),
+    name: String(photo.name || 'Photo'),
+    url: photo.url || '',
+    width: photo.width || 0,
+    height: photo.height || 0,
+  }));
+  if (!clean.length) {
+    showToast('Add a photo first');
+    return;
+  }
+  publishDisplay({
+    type: 'photos',
+    items: [],
+    photos: clean,
+    photoIndex: clamp(Number(startIndex) || 0, 0, clean.length - 1),
+    autoSlides: Boolean(autoSlides),
+    slideDuration: 7000,
+  });
+  showToast(autoSlides ? 'Photo slideshow sent to second screen' : 'Photo sent to second screen');
+}
+function showCurrentPhotoToDisplay() {
+  const photo = currentPhoto();
+  if (!photo) {
+    showToast('Add a photo first');
+    return;
+  }
+  if (state.photoAutoSlides && state.photos.length > 1) sendPhotosToDisplay(state.photos, clampPhotoIndex(), true);
+  else sendPhotosToDisplay([photo], 0, false);
+}
+function stepPhoto(delta) {
+  if (!state.photos.length) return;
+  state.photoIndex = (clampPhotoIndex() + delta + state.photos.length) % state.photos.length;
+  localStorage.setItem('bible-photo-index', String(state.photoIndex));
+  renderPhotos();
+  if (readDisplayState().type === 'photos') showCurrentPhotoToDisplay();
+}
+function renderPhotos() {
+  document.title = 'Photos | Bible';
+  clampPhotoIndex();
+  const cards = state.photos.map(photoCardHtml).join('');
+  app.innerHTML = pageShell(`
+    <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Photos</span></nav></div>
+    <div class="photos-layout">
+      <section class="photos-panel themed-panel">
+        <div class="section-head slim">
+          <div class="section-title"><h2>Photos</h2><p>Add photos, crop them, control slides, and show them on screen 2.</p></div>
+          <div class="section-actions">
+            <button class="pill-control small-pill" type="button" data-action="photos-show-slides" ${state.photos.length ? '' : 'disabled'}>Show slides</button>
+            <button class="button compact-primary" type="button" data-action="photo-add">+ Add photos</button>
+          </div>
+        </div>
+        <input type="file" data-photo-input accept="image/*" multiple hidden>
+        <div class="photos-grid">${cards || '<div class="empty-state small-empty">No photos yet. Add church photos or announcement slides.</div>'}</div>
+      </section>
+      <div class="photos-sidebar">${photoPreviewPanelHtml()}</div>
+    </div>
+    ${photoModalHtml()}`);
+}
+
 function formatBytes(bytes) {
   const value = Number(bytes) || 0;
   if (value >= 1073741824) return `${(value / 1073741824).toFixed(2)} GB`;
@@ -1141,6 +1912,43 @@ function localStorageBytes() {
   }
   return total * 2;
 }
+function updateChurchSettings(patch, { render = true, publish = true } = {}) {
+  try {
+    saveChurchSettingsLocal({ ...normalizeChurchSettings(), ...patch });
+    if (publish) publishChurchSettings();
+    if (render) renderSettings();
+    if (parseHash().name === 'display') renderDisplayPayload(readDisplayState());
+    return true;
+  } catch {
+    showToast('Could not save branding. Image may be too large.');
+    return false;
+  }
+}
+let churchPublishTimer = null;
+function queueChurchPublish() {
+  clearTimeout(churchPublishTimer);
+  churchPublishTimer = setTimeout(publishChurchSettings, 800);
+}
+function projectionThemes() {
+  return [
+    { id: 'classic', name: 'Classic', description: 'White and black', colors: ['#ffffff', '#111111', '#e5e5e5'] },
+    { id: 'xbox', name: 'Xbox Green', description: 'Deep green glow', colors: ['#06170c', '#52e36e', '#f4fff6'] },
+    { id: 'midnight', name: 'Midnight', description: 'Dark navy', colors: ['#070b12', '#38bdf8', '#f8fafc'] },
+    { id: 'royal', name: 'Royal Blue', description: 'Blue auditorium', colors: ['#071536', '#4da3ff', '#ffffff'] },
+    { id: 'violet', name: 'Worship Violet', description: 'Purple stage', colors: ['#16071f', '#d98bff', '#fff7ff'] },
+  ];
+}
+function projectionThemeClass() {
+  return `projection-theme-${normalizeChurchSettings().theme}`;
+}
+function projectionBrandingHtml(waiting = false) {
+  const church = normalizeChurchSettings();
+  if (!church.logo && !church.churchName) {
+    return waiting ? '<div class="waiting-mark">✝</div><h1>Bible</h1>' : '';
+  }
+  const logo = church.logo ? `<img src="${escapeAttr(church.logo)}" alt="">` : '<span>✝</span>';
+  return `<div class="projection-brand ${waiting ? 'waiting-brand' : ''}">${logo}<strong>${escapeHtml(church.churchName || 'Bible')}</strong></div>`;
+}
 async function renderSettings() {
   document.title = 'Settings | Bible';
   const appBytes = localStorageBytes();
@@ -1152,6 +1960,7 @@ async function renderSettings() {
     quota = Number(estimate.quota) || 0;
   } catch {}
   usage = Math.max(usage, appBytes);
+  const firebaseStatus = firebaseBackend.disabled ? 'Local/MQTT fallback' : firebaseBackend.ready ? 'Firebase connected' : 'Connecting';
   const available = Math.max(0, quota - usage);
   const percent = quota ? Math.min(100, Math.round((usage / quota) * 100)) : 0;
   app.innerHTML = pageShell(`
@@ -1159,6 +1968,28 @@ async function renderSettings() {
     <section class="settings-panel themed-panel">
       <div class="section-head slim">
         <div class="section-title"><h2>Settings</h2><p>Storage and app information for this device.</p></div>
+      </div>
+      <div class="church-settings-grid">
+        <section class="church-brand-card">
+          <div class="settings-subhead"><h3>Church branding</h3><p>Name and logo shown on screen 2.</p></div>
+          <label class="field-label">Church name
+            <input data-church-name value="${escapeAttr(normalizeChurchSettings().churchName)}" placeholder="Your church name" autocomplete="off" maxlength="90">
+          </label>
+          <input type="file" data-church-logo-input accept="image/*" hidden>
+          <div class="logo-control-row">
+            <div class="church-logo-preview">${normalizeChurchSettings().logo ? `<img src="${escapeAttr(normalizeChurchSettings().logo)}" alt="Church logo">` : '<span>✝</span>'}</div>
+            <button class="button compact-primary" type="button" data-action="logo-upload">${normalizeChurchSettings().logo ? 'Change logo' : 'Upload logo'}</button>
+            ${normalizeChurchSettings().logo ? '<button class="button secondary-light" type="button" data-action="logo-remove">Remove</button>' : ''}
+          </div>
+        </section>
+        <section class="theme-picker-card">
+          <div class="settings-subhead"><h3>Screen 2 theme</h3><p>Changes only the projection screen; this operator page stays the same.</p></div>
+          <div class="theme-choice-grid">${projectionThemes().map(theme => `
+            <button type="button" class="theme-choice ${normalizeChurchSettings().theme === theme.id ? 'active' : ''}" data-projection-theme="${theme.id}">
+              <span class="theme-swatch" style="background:linear-gradient(135deg,${theme.colors[0]} 0 48%,${theme.colors[1]} 48% 68%,${theme.colors[2]} 68%)"></span>
+              <strong>${theme.name}</strong><small>${theme.description}</small>
+            </button>`).join('')}</div>
+        </section>
       </div>
       <div class="storage-grid">
         <article class="storage-card wide-storage-card">
@@ -1172,6 +2003,9 @@ async function renderSettings() {
         </article>
         <article class="storage-card">
           <span>Bible app data</span><strong>${formatBytes(appBytes)}</strong><p>Shortcuts, notes, songs, recents, and settings saved here.</p>
+        </article>
+        <article class="storage-card cloud-status-card">
+          <span>Cloud backend</span><strong>${firebaseStatus}</strong><p>Firebase is used when the project permits it; MQTT/local sync remains available.</p>
         </article>
       </div>
       <div class="settings-note">Storage is device/browser specific. Songs, shortcuts, notes, and recents synchronize online, but each device also keeps its own local copy.</div>
@@ -1317,7 +2151,7 @@ async function renderBook(bookId) {
   const verseCount = meta.verseCounts[selectedChapter - 1];
   const verseButtons = Array.from({ length: verseCount }, (_, index) => {
     const verse = index + 1;
-    return `<a class="number-tile verse-number-link" href="${verseHref(meta.id, selectedChapter, verse)}">${verse}</a>`;
+    return `<button type="button" class="number-tile verse-number-link" data-book-scroll-verse="${verse}" aria-label="Scroll to verse ${verse}">${verse}</button>`;
   }).join('');
   app.innerHTML = pageShell(`
     <div class="crumb-row">
@@ -1337,7 +2171,7 @@ async function renderBook(bookId) {
         <div class="book-verse-picker">
           <div class="picker-label"><span>Verse numbers</span><strong>${verseCount}</strong></div>
           <div class="number-grid verse-numbers book-verse-numbers">${verseButtons}</div>
-          <p class="book-picker-help">Tap a verse number to read it here. Press <strong>Show</strong> beside a verse to display only that verse on screen 2. Use <strong>Show all</strong> to read the full chapter.</p>
+          <p class="book-picker-help">Tap a verse number to scroll to it here. Press <strong>Show</strong> beside a verse to display only that verse on screen 2. Use <strong>Show all</strong> to read the full chapter.</p>
         </div>
       </div>
       <div class="inline-verses-section">
@@ -1622,6 +2456,7 @@ async function route() {
     else if (name === 'verse') await renderVerse(Number(parts[1]), Number(parts[2]), Number(parts[3]));
     else if (name === 'search') await renderSearch(parts.slice(1).join('/'));
     else if (name === 'songs') renderSongs();
+    else if (name === 'photos') renderPhotos();
     else if (name === 'settings') await renderSettings();
     else renderHome();
     if (token === state.renderToken && name !== 'verse') window.scrollTo({ top: 0 });
@@ -1773,6 +2608,20 @@ function bindEvents() {
       return;
     }
 
+    const bookScrollVerse = event.target.closest('[data-book-scroll-verse]');
+    if (bookScrollVerse) {
+      const { name, parts } = parseHash();
+      const bookId = name === 'book' ? Number(parts[1]) : null;
+      const chapter = bookId ? Number(state.bookBrowse[bookId]) || 1 : 1;
+      const row = document.getElementById(`verse-${bookId}-${chapter}-${bookScrollVerse.dataset.bookScrollVerse}`);
+      if (row) {
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        row.classList.add('verse-scroll-highlight');
+        setTimeout(() => row.classList.remove('verse-scroll-highlight'), 1800);
+      }
+      return;
+    }
+
     const bookBrowseChapter = event.target.closest('[data-book-browse-chapter]');
     if (bookBrowseChapter) {
       const { name, parts } = parseHash();
@@ -1780,7 +2629,9 @@ function bindEvents() {
       if (bookId) {
         state.bookBrowse[bookId] = Number(bookBrowseChapter.dataset.bookBrowseChapter);
         saveStored('bible-book-browse', state.bookBrowse);
-        renderBook(bookId);
+        Promise.resolve(renderBook(bookId)).then(() => {
+          if (window.innerWidth <= 920) setTimeout(() => document.querySelector('.book-verse-picker')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+        });
       }
       return;
     }
@@ -1790,6 +2641,7 @@ function bindEvents() {
       state.picker = { ...normalizePicker(), chapter: Number(pickerChapter.dataset.pickerChapter), verse: 1 };
       savePicker();
       renderHome();
+      if (window.innerWidth <= 920) setTimeout(() => document.querySelector('.passage-panel .verse-numbers')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
       return;
     }
     const pickerVerse = event.target.closest('[data-picker-verse]');
@@ -1873,6 +2725,19 @@ function bindEvents() {
       }
       return;
     }
+    const songLetter = event.target.closest('[data-song-letter]');
+    if (songLetter) {
+      state.songLetter = songLetter.dataset.songLetter;
+      renderSongs();
+      return;
+    }
+    const songCategoryButton = event.target.closest('[data-song-category]');
+    if (songCategoryButton) {
+      state.songCategory = songCategoryButton.dataset.songCategory;
+      renderSongs();
+      return;
+    }
+
     const songPartShow = event.target.closest('[data-song-part-show]');
     if (songPartShow) {
       const [songId, sectionId] = songPartShow.dataset.songPartShow.split('/');
@@ -1901,6 +2766,51 @@ function bindEvents() {
         renderSongs();
         showToast('Song deleted');
       }
+      return;
+    }
+
+    const photoSelect = event.target.closest('[data-photo-select]');
+    if (photoSelect) {
+      state.photoIndex = Number(photoSelect.dataset.photoSelect) || 0;
+      localStorage.setItem('bible-photo-index', String(state.photoIndex));
+      renderPhotos();
+      return;
+    }
+    const photoShow = event.target.closest('[data-photo-show]');
+    if (photoShow) {
+      const photo = state.photos.find(item => item.id === photoShow.dataset.photoShow);
+      const index = state.photos.indexOf(photo);
+      if (photo) sendPhotosToDisplay([photo], 0, false);
+      if (index >= 0) {
+        state.photoIndex = index;
+        localStorage.setItem('bible-photo-index', String(index));
+        setTimeout(renderPhotos, 0);
+      }
+      return;
+    }
+    const photoEdit = event.target.closest('[data-photo-edit]');
+    if (photoEdit) {
+      const photo = state.photos.find(item => item.id === photoEdit.dataset.photoEdit);
+      if (photo) openPhotoEditor(photo);
+      return;
+    }
+    const photoDelete = event.target.closest('[data-photo-delete]');
+    if (photoDelete) {
+      const photo = state.photos.find(item => item.id === photoDelete.dataset.photoDelete);
+      if (photo && confirm(`Delete photo “${photo.name || 'Photo'}”?`)) {
+        savePhotosLocal(state.photos.filter(item => item.id !== photo.id));
+        publishPhotos();
+        clampPhotoIndex();
+        renderPhotos();
+        showToast('Photo deleted');
+      }
+      return;
+    }
+
+    const projectionTheme = event.target.closest('[data-projection-theme]');
+    if (projectionTheme) {
+      updateChurchSettings({ theme: projectionTheme.dataset.projectionTheme });
+      showToast('Screen 2 theme updated');
       return;
     }
 
@@ -1980,6 +2890,10 @@ function bindEvents() {
       state.menuOpen = false;
       if (parseHash().name === 'songs') renderSongs();
       else location.hash = '#/songs';
+    } else if (type === 'goto-photos') {
+      state.menuOpen = false;
+      if (parseHash().name === 'photos') renderPhotos();
+      else location.hash = '#/photos';
     } else if (type === 'goto-settings') {
       state.menuOpen = false;
       if (parseHash().name === 'settings') renderSettings();
@@ -2002,6 +2916,19 @@ function bindEvents() {
     else if (type === 'shortcut-add') openShortcutEditor();
     else if (type === 'note-add') openNoteEditor();
     else if (type === 'song-add') openSongEditor();
+    else if (type === 'song-import') document.querySelector('[data-song-import-input]')?.click();
+    else if (type === 'photo-add') document.querySelector('[data-photo-input]')?.click();
+    else if (type === 'logo-upload') document.querySelector('[data-church-logo-input]')?.click();
+    else if (type === 'logo-remove') updateChurchSettings({ logo: '' });
+    else if (type === 'photo-prev') stepPhoto(-1);
+    else if (type === 'photo-next') stepPhoto(1);
+    else if (type === 'photo-show-current') showCurrentPhotoToDisplay();
+    else if (type === 'photos-show-slides') sendPhotosToDisplay(state.photos, clampPhotoIndex(), true);
+    else if (type === 'photo-close') {
+      state.photoModal = null;
+      state.photoEditorImage = null;
+      renderPhotos();
+    }
     else if (type === 'song-close') {
       state.songModal = null;
       renderSongs();
@@ -2041,6 +2968,42 @@ function bindEvents() {
   });
 
   document.addEventListener('change', event => {
+    const songImportInput = event.target.closest('[data-song-import-input]');
+    if (songImportInput) {
+      handleSongImportFile(songImportInput.files?.[0]);
+      songImportInput.value = '';
+      return;
+    }
+    const churchLogoInput = event.target.closest('[data-church-logo-input]');
+    if (churchLogoInput) {
+      const file = churchLogoInput.files?.[0];
+      churchLogoInput.value = '';
+      if (file) {
+        resizeLogoFile(file).then(logo => {
+          if (updateChurchSettings({ logo })) showToast('Church logo saved');
+        }).catch(() => showToast('Could not read logo image'));
+      }
+      return;
+    }
+    const photoInput = event.target.closest('[data-photo-input]');
+    if (photoInput) {
+      handlePhotoFiles(photoInput.files);
+      photoInput.value = '';
+      return;
+    }
+    const photoAuto = event.target.closest('[data-photo-auto]');
+    if (photoAuto) {
+      state.photoAutoSlides = photoAuto.checked;
+      localStorage.setItem('bible-photo-auto', photoAuto.checked ? 'on' : 'off');
+      renderPhotos();
+      return;
+    }
+    const photoCropSelect = event.target.closest('select[data-photo-crop]');
+    if (photoCropSelect && state.photoModal) {
+      state.photoModal.crop[photoCropSelect.dataset.photoCrop] = photoCropSelect.value;
+      drawPhotoCropPreview();
+      return;
+    }
     const noteCheck = event.target.closest('input[data-select-note]');
     if (noteCheck) {
       if (noteCheck.checked) state.selectedNotes.add(noteCheck.dataset.selectNote);
@@ -2088,6 +3051,32 @@ function bindEvents() {
   });
 
   document.addEventListener('input', event => {
+    if (event.target.matches('[data-church-name]')) {
+      state.church = normalizeChurchSettings({ ...state.church, churchName: event.target.value });
+      saveStored('bible-church-settings', state.church);
+      localStorage.setItem('bible-church-settings-updated-at', String(Date.now()));
+      queueChurchPublish();
+      return;
+    }
+    const photoCropInput = event.target.closest('input[data-photo-crop]');
+    if (photoCropInput && state.photoModal) {
+      state.photoModal.crop[photoCropInput.dataset.photoCrop] = Number(photoCropInput.value);
+      drawPhotoCropPreview();
+      return;
+    }
+    if (event.target.matches('[data-song-search]')) {
+      state.songSearch = event.target.value;
+      const cursor = event.target.selectionStart || state.songSearch.length;
+      renderSongs();
+      setTimeout(() => {
+        const input = document.querySelector('[data-song-search]');
+        if (input) {
+          input.focus();
+          input.setSelectionRange(cursor, cursor);
+        }
+      }, 0);
+      return;
+    }
     if (event.target.matches('.search-form input[type="search"]')) updateSearchSuggestions(event.target);
     if (event.target.matches('[data-shortcut-form] input[name="label"]') && state.shortcutModal) {
       state.shortcutModal.label = event.target.value;
@@ -2095,6 +3084,12 @@ function bindEvents() {
   });
 
   document.addEventListener('submit', event => {
+    const photoForm = event.target.closest('[data-photo-form]');
+    if (photoForm) {
+      event.preventDefault();
+      handlePhotoCropSubmit(photoForm);
+      return;
+    }
     const songForm = event.target.closest('[data-song-form]');
     if (songForm) {
       event.preventDefault();
@@ -2157,6 +3152,15 @@ function bindEvents() {
   });
 
   window.addEventListener('storage', event => {
+    if (event.key === 'bible-church-settings') {
+      state.church = loadStored('bible-church-settings', state.church);
+      if (parseHash().name === 'display') renderDisplayPayload(readDisplayState());
+      else if (parseHash().name === 'settings') renderSettings();
+    }
+    if (event.key === 'bible-photos' && parseHash().name === 'display' && readDisplayState().type === 'photos') {
+      state.photos = loadStored('bible-photos', state.photos);
+      renderDisplayPayload(readDisplayState());
+    }
     if (event.key === 'bible-display-state') {
       if (parseHash().name === 'display') renderDisplayPayload(readDisplayState());
       else if (document.querySelector('[data-preview-panel]')) refreshPreviewPanel();
@@ -2170,6 +3174,7 @@ async function init() {
   applyReaderScale();
   bindEvents();
   connectSharedDisplay();
+  initFirebaseBackend();
   try {
     await loadBooks();
     await route();
