@@ -26,6 +26,9 @@ const state = {
   photoEditorImage: null,
   photoIndex: Number(localStorage.getItem('bible-photo-index') || 0),
   photoAutoSlides: localStorage.getItem('bible-photo-auto') !== 'off',
+  photoUpload: null,
+  pendingPhotoProjectionId: null,
+  lastSyncRequestAt: 0,
   church: loadStored('bible-church-settings', { churchName: '', logo: '', theme: 'classic' }),
   receivedChurchSettings: false,
   selectedNotes: new Set(),
@@ -37,6 +40,7 @@ const state = {
   picker: loadStored('bible-passage-picker', { book: 43, chapter: 3, verse: 16 }),
   currentRefs: loadStored('bible-current-refs', []),
   sharedClient: null,
+  sharedClients: [],
   sharedStatus: 'offline',
   sharedPending: {},
   receivedSharedLibraries: { shortcuts: false, notes: false, recents: false, songs: false, photos: false },
@@ -112,6 +116,24 @@ function loadAllBooks() {
     state.allBooksPromise = Promise.all(state.books.map(meta => loadBook(meta.id)));
   }
   return state.allBooksPromise;
+}
+function warmupBooksInBackground() {
+  if (navigator.connection?.saveData) return;
+  setTimeout(async () => {
+    const priority = [normalizePicker().book];
+    [...(state.shortcuts || []).flatMap(item => item.refs || []), ...(state.recents || []).flatMap(item => item.refs || [])].forEach(ref => {
+      if (ref?.book && !priority.includes(ref.book)) priority.push(ref.book);
+    });
+    state.books.forEach(book => {
+      if (!priority.includes(book.id)) priority.push(book.id);
+    });
+    for (const bookId of priority) {
+      try {
+        await loadBook(bookId);
+      } catch {}
+      await new Promise(resolve => setTimeout(resolve, 110));
+    }
+  }, 3500);
 }
 
 function getDisplayChannel() {
@@ -299,7 +321,13 @@ const SHARED_RECENTS_TOPIC = `${SHARED_TOPIC_ROOT}/recents`;
 const SHARED_SONGS_TOPIC = `${SHARED_TOPIC_ROOT}/songs`;
 const SHARED_PHOTOS_TOPIC = `${SHARED_TOPIC_ROOT}/photos`;
 const SHARED_CHURCH_TOPIC = `${SHARED_TOPIC_ROOT}/church`;
-const SHARED_DISPLAY_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+const SHARED_PHOTO_ITEMS_TOPIC = `${SHARED_TOPIC_ROOT}/photos/items`;
+const SHARED_PHOTO_REQUEST_TOPIC = `${SHARED_TOPIC_ROOT}/photos/request`;
+const SHARED_SYNC_REQUEST_TOPIC = `${SHARED_TOPIC_ROOT}/sync-request`;
+const SHARED_DISPLAY_BROKERS = [
+  'wss://broker.hivemq.com:8884/mqtt',
+  'wss://broker.emqx.io:8084/mqtt',
+];
 
 function sharedStatusLabel() {
   return { online: 'Shared display online', connecting: 'Connecting shared display…', offline: 'Shared display offline' }[state.sharedStatus] || 'Shared display offline';
@@ -318,14 +346,92 @@ function receiveSharedDisplay(message) {
   if (parseHash().name === 'display') renderDisplayPayload(message);
   else if (document.querySelector('[data-preview-panel]')) refreshPreviewPanel();
 }
-function publishSharedMessage(topic, message, pendingKey) {
-  if (!window.mqtt) return;
-  if (!state.sharedClient) connectSharedDisplay();
-  if (state.sharedClient?.connected) {
-    state.sharedClient.publish(topic, JSON.stringify(message), { qos: 1, retain: true });
-  } else {
-    state.sharedPending[pendingKey] = { topic, message };
+function connectedSharedClients() {
+  return state.sharedClients.filter(client => client.connected);
+}
+function refreshSharedStatus() {
+  state.sharedStatus = connectedSharedClients().length ? 'online' : (state.sharedClients.length ? 'connecting' : 'offline');
+  updateSharedStatusUi();
+}
+function publishClientMessage(client, topic, serialized, retain, timeoutMs = 2200) {
+  return new Promise(resolve => {
+    if (!client.connected) {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const finish = ok => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    try {
+      client.publish(topic, serialized, { qos: 1, retain }, error => finish(!error));
+    } catch {
+      finish(false);
+    }
+  });
+}
+function queueSharedPending(pendingKey, topic, message, retain) {
+  if (pendingKey === 'display' && Number(readDisplayState().updatedAt || 0) > Number(message.updatedAt || 0)) return;
+  const existing = state.sharedPending[pendingKey];
+  if (!existing || Number(existing.message?.updatedAt || 0) <= Number(message.updatedAt || 0)) {
+    state.sharedPending[pendingKey] = { topic, message, retain };
   }
+}
+function publishSharedMessage(topic, message, pendingKey, { retain = true } = {}) {
+  if (!window.mqtt) return;
+  if (!state.sharedClients.length) connectSharedDisplay();
+  const clients = connectedSharedClients();
+  if (clients.length) {
+    const serialized = JSON.stringify(message);
+    Promise.all(clients.map(client => publishClientMessage(client, topic, serialized, retain))).then(results => {
+      if (!results.some(Boolean)) queueSharedPending(pendingKey, topic, message, retain);
+    });
+  } else {
+    queueSharedPending(pendingKey, topic, message, retain);
+  }
+}
+function waitForSharedClients(timeoutMs) {
+  return new Promise(resolve => {
+    const started = Date.now();
+    const check = () => {
+      const clients = connectedSharedClients();
+      if (clients.length || Date.now() - started >= timeoutMs) {
+        resolve(clients);
+        return;
+      }
+      setTimeout(check, 100);
+    };
+    check();
+  });
+}
+async function publishSharedMessageWithAck(topic, message, timeoutMs = 5000) {
+  if (!window.mqtt) return false;
+  if (!state.sharedClients.length) connectSharedDisplay();
+  const pendingKey = `ack-${topic}`;
+  let clients = connectedSharedClients();
+  if (!clients.length) {
+    state.sharedPending[pendingKey] = { topic, message };
+    clients = await waitForSharedClients(Math.min(1800, timeoutMs));
+  }
+  if (!clients.length) return false;
+  const serialized = JSON.stringify(message);
+  const perAttempt = Math.max(2200, Math.ceil(timeoutMs / 2));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const results = await Promise.all(clients.map(client => publishClientMessage(client, topic, serialized, true, perAttempt)));
+    if (results.some(Boolean)) {
+      delete state.sharedPending[pendingKey];
+      return true;
+    }
+    state.sharedPending[pendingKey] = { topic, message };
+    await new Promise(resolve => setTimeout(resolve, 350));
+    clients = connectedSharedClients();
+    if (!clients.length) break;
+  }
+  return false;
 }
 function publishSharedDisplay(message) {
   publishSharedMessage(SHARED_DISPLAY_TOPIC, message, 'display');
@@ -390,17 +496,40 @@ function savePhotosLocal(items, updatedAt = Date.now()) {
   saveStored('bible-photos', items);
   localStorage.setItem('bible-photos-updated-at', String(updatedAt));
 }
-function publishPhotos() {
+function photoSyncMetadata(photo) {
+  const { dataUrl, ...meta } = photo || {};
+  return {
+    ...meta,
+    dataUrl: '',
+    hasPhotoData: Boolean(dataUrl || photo?.url),
+    photoRevision: Number(photo?.updatedAt || 0),
+  };
+}
+function publishPhotoItem(photo) {
+  if (!photo?.id) return Promise.resolve(false);
+  const revision = Number(photo.updatedAt || Date.now());
+  const message = {
+    photo: { ...photo, updatedAt: revision },
+    photoId: photo.id,
+    revision,
+    updatedAt: libraryUpdatedAt('bible-photos'),
+    sourceId: state.sharedClientId,
+  };
+  return publishSharedMessageWithAck(`${SHARED_PHOTO_ITEMS_TOPIC}/${encodeURIComponent(photo.id)}`, message);
+}
+function publishPhotos(changedPhotos = []) {
   publishSharedMessage(SHARED_PHOTOS_TOPIC, {
-    items: state.photos,
+    items: state.photos.map(photoSyncMetadata),
     updatedAt: libraryUpdatedAt('bible-photos'),
     sourceId: state.sharedClientId,
   }, 'photos');
+  const publishing = (changedPhotos || []).map(photo => publishPhotoItem(photo));
   firebaseSetSection('photos', state.photos, libraryUpdatedAt('bible-photos'));
+  return Promise.all(publishing);
 }
 function normalizeChurchSettings(value = state.church) {
   const themes = ['classic', 'xbox', 'midnight', 'royal', 'violet'];
-  const appThemes = ['navy', 'classic'];
+  const appThemes = ['navy', 'classic', 'dark'];
   return {
     churchName: String(value?.churchName || '').trim().slice(0, 90),
     logo: String(value?.logo || ''),
@@ -409,7 +538,14 @@ function normalizeChurchSettings(value = state.church) {
   };
 }
 function applyAppTheme() {
-  document.documentElement.dataset.appTheme = normalizeChurchSettings().appTheme || 'navy';
+  const appTheme = normalizeChurchSettings().appTheme || 'navy';
+  document.documentElement.dataset.appTheme = appTheme;
+  const darkMode = appTheme === 'dark';
+  document.querySelectorAll('[data-action="app-dark-toggle"]').forEach(button => {
+    button.textContent = darkMode ? 'Light' : 'Dark';
+    button.setAttribute('aria-pressed', darkMode ? 'true' : 'false');
+    button.title = `Turn dark mode ${darkMode ? 'off' : 'on'}`;
+  });
 }
 function saveChurchSettingsLocal(value, updatedAt = Date.now()) {
   state.church = normalizeChurchSettings(value);
@@ -449,72 +585,234 @@ function receiveSharedLibrary(kind, message) {
   state.receivedSharedLibraries[kind] = true;
   if (message.sourceId === state.sharedClientId) return;
   if (Number(message.updatedAt || 0) <= libraryUpdatedAt(storageKey)) return;
-  saveLocal(message.items, Number(message.updatedAt || Date.now()));
+  let items = message.items;
+  if (kind === 'photos') {
+    const existingById = new Map(state.photos.map(photo => [photo.id, photo]));
+    items = message.items.map(remote => {
+      const existing = existingById.get(remote?.id);
+      const remoteRevision = Number(remote?.photoRevision || remote?.updatedAt || 0);
+      const keepExistingData = existing && (!remoteRevision || Number(existing.updatedAt || 0) >= remoteRevision);
+      return {
+        ...remote,
+        dataUrl: remote?.dataUrl || (keepExistingData ? existing?.dataUrl || '' : ''),
+        crop: remote?.crop || existing?.crop || null,
+      };
+    });
+  }
+  saveLocal(items, Number(message.updatedAt || Date.now()));
+  if (kind === 'photos') requestMissingPhotoData(items);
   const routeName = parseHash().name;
   if (routeName === 'display' && kind === 'photos' && readDisplayState().type === 'photos') renderDisplayPayload(readDisplayState());
   else if (routeName === 'home' && !state.shortcutModal && !state.noteModal) renderHome();
   else if (routeName === 'songs' && !state.songModal) renderSongs();
   else if (routeName === 'photos' && !state.photoModal) renderPhotos();
 }
+const photoRequestTimes = new Map();
+function requestMissingPhotoData(photos) {
+  const now = Date.now();
+  const missing = (photos || []).filter(photo => {
+    if (!photo?.id || photoSrc(photo)) return false;
+    if (photo.hasPhotoData === false) return false;
+    const last = Number(photoRequestTimes.get(photo.id) || 0);
+    if (now - last < 5000) return false;
+    photoRequestTimes.set(photo.id, now);
+    return true;
+  });
+  if (!missing.length) return;
+  publishSharedMessage(SHARED_PHOTO_REQUEST_TOPIC, {
+    ids: missing.map(photo => photo.id),
+    revisions: Object.fromEntries(missing.map(photo => [photo.id, Number(photo.photoRevision || photo.updatedAt || 0)])),
+    updatedAt: now,
+    sourceId: state.sharedClientId,
+  }, `photo-request-${now}`, { retain: false });
+}
+function publishSyncRequest() {
+  const now = Date.now();
+  if (now - Number(state.lastSyncRequestAt || 0) < 8000) return;
+  state.lastSyncRequestAt = now;
+  publishSharedMessage(SHARED_SYNC_REQUEST_TOPIC, {
+    requestId: makeId(),
+    updatedAt: now,
+    sourceId: state.sharedClientId,
+  }, `sync-request-${now}`, { retain: false });
+}
+const answeredSyncRequests = new Map();
+function receiveSharedSyncRequest(message) {
+  if (!message || message.sourceId === state.sharedClientId || !message.requestId) return;
+  if (Date.now() - Number(message.updatedAt || 0) > 15000) return;
+  if (answeredSyncRequests.has(message.requestId)) return;
+  answeredSyncRequests.set(message.requestId, Date.now());
+  if (answeredSyncRequests.size > 80) {
+    [...answeredSyncRequests.entries()].slice(0, 30).forEach(([key]) => answeredSyncRequests.delete(key));
+  }
+  setTimeout(() => {
+    const sourceId = state.sharedClientId;
+    const display = readDisplayState();
+    if (Number(display.updatedAt || 0)) {
+      publishSharedMessage(SHARED_DISPLAY_TOPIC, { ...display, sourceId }, `sync-display-${message.requestId}`, { retain: false });
+    }
+    if (state.shortcuts.length) publishSharedMessage(SHARED_SHORTCUTS_TOPIC, { items: state.shortcuts, updatedAt: libraryUpdatedAt('bible-shortcuts'), sourceId }, `sync-shortcuts-${message.requestId}`, { retain: false });
+    if (state.notes.length) publishSharedMessage(SHARED_NOTES_TOPIC, { items: state.notes, updatedAt: libraryUpdatedAt('bible-notes'), sourceId }, `sync-notes-${message.requestId}`, { retain: false });
+    if (state.recents.length) publishSharedMessage(SHARED_RECENTS_TOPIC, { items: state.recents, updatedAt: libraryUpdatedAt('bible-recent-verses'), sourceId }, `sync-recents-${message.requestId}`, { retain: false });
+    if (state.songs.length) publishSharedMessage(SHARED_SONGS_TOPIC, { items: state.songs, updatedAt: libraryUpdatedAt('bible-songs'), sourceId }, `sync-songs-${message.requestId}`, { retain: false });
+    if (state.photos.length) publishSharedMessage(SHARED_PHOTOS_TOPIC, { items: state.photos.map(photoSyncMetadata), updatedAt: libraryUpdatedAt('bible-photos'), sourceId }, `sync-photos-${message.requestId}`, { retain: false });
+    const church = normalizeChurchSettings();
+    if (church.churchName || church.logo || church.theme !== 'classic' || church.appTheme !== 'navy') {
+      publishSharedMessage(SHARED_CHURCH_TOPIC, { settings: church, updatedAt: libraryUpdatedAt('bible-church-settings'), sourceId }, `sync-church-${message.requestId}`, { retain: false });
+    }
+  }, 120 + Math.random() * 380);
+}
+function receiveSharedPhotoRequest(message) {
+  if (!message || message.sourceId === state.sharedClientId || !Array.isArray(message.ids)) return;
+  const wanted = new Set(message.ids);
+  const revisions = message.revisions || {};
+  state.photos.filter(photo => {
+    if (!wanted.has(photo.id) || !photoSrc(photo)) return false;
+    const requestedRevision = Number(revisions[photo.id] || 0);
+    return !requestedRevision || Number(photo.updatedAt || 0) >= requestedRevision;
+  }).forEach(photo => publishPhotoItem(photo));
+}
+function receiveSharedPhotoItem(message) {
+  const incoming = message?.photo;
+  if (!incoming?.id || message.sourceId === state.sharedClientId) return;
+  const revision = Number(message.revision || incoming.updatedAt || 0);
+  const index = state.photos.findIndex(photo => photo.id === incoming.id);
+  const existing = index >= 0 ? state.photos[index] : null;
+  if (existing && Number(existing.updatedAt || 0) > revision) return;
+  const items = [...state.photos];
+  const merged = { ...existing, ...incoming, updatedAt: revision || Date.now() };
+  if (index >= 0) items[index] = merged;
+  else items.unshift(merged);
+  try {
+    savePhotosLocal(items, libraryUpdatedAt('bible-photos') || Number(message.updatedAt || Date.now()));
+  } catch {
+    return;
+  }
+  if (state.pendingPhotoProjectionId === merged.id && photoSrc(merged)) {
+    state.pendingPhotoProjectionId = null;
+    sendPhotosToDisplay([merged], 0, false);
+  }
+  const routeName = parseHash().name;
+  if (routeName === 'display' && readDisplayState().type === 'photos') renderDisplayPayload(readDisplayState());
+  else if (routeName === 'photos' && !state.photoModal) renderPhotos();
+  else if (document.querySelector('[data-preview-panel]')) refreshPreviewPanel();
+}
 function seedSharedLibraries() {
   setTimeout(() => {
-    if (!state.sharedClient?.connected) return;
-    if (!state.receivedSharedLibraries.shortcuts) publishShortcuts();
-    if (!state.receivedSharedLibraries.notes) publishNotes();
-    if (!state.receivedSharedLibraries.recents) publishRecents();
-    if (!state.receivedSharedLibraries.songs) publishSongs();
-    if (!state.receivedSharedLibraries.photos) publishPhotos();
-    if (!state.receivedChurchSettings) publishChurchSettings();
-  }, 5000);
+    if (!connectedSharedClients().length) return;
+    if (!state.receivedSharedLibraries.shortcuts && state.shortcuts.length) publishShortcuts();
+    if (!state.receivedSharedLibraries.notes && state.notes.length) publishNotes();
+    if (!state.receivedSharedLibraries.recents && state.recents.length) publishRecents();
+    if (!state.receivedSharedLibraries.songs && state.songs.length) publishSongs();
+    if (!state.receivedSharedLibraries.photos && state.photos.length) publishPhotos();
+    const church = normalizeChurchSettings();
+    if (!state.receivedChurchSettings && (church.churchName || church.logo || church.theme !== 'classic' || church.appTheme !== 'navy')) publishChurchSettings();
+  }, 2500);
 }
 function connectSharedDisplay() {
-  if (!window.mqtt || state.sharedClient) return;
+  if (!window.mqtt || state.sharedClients.length) return;
   state.sharedStatus = 'connecting';
   updateSharedStatusUi();
-  try {
-    const client = window.mqtt.connect(SHARED_DISPLAY_BROKER, {
-      clientId: state.sharedClientId,
-      clean: true,
-      connectTimeout: 7000,
-      reconnectPeriod: 2500,
-    });
-    state.sharedClient = client;
-    client.on('connect', () => {
-      state.sharedStatus = 'online';
-      updateSharedStatusUi();
-      [SHARED_DISPLAY_TOPIC, SHARED_SHORTCUTS_TOPIC, SHARED_NOTES_TOPIC, SHARED_RECENTS_TOPIC, SHARED_SONGS_TOPIC, SHARED_PHOTOS_TOPIC, SHARED_CHURCH_TOPIC].forEach(topic => client.subscribe(topic, { qos: 1 }));
-      Object.values(state.sharedPending).forEach(pending => {
-        client.publish(pending.topic, JSON.stringify(pending.message), { qos: 1, retain: true });
+  SHARED_DISPLAY_BROKERS.forEach((broker, index) => {
+    try {
+      const client = window.mqtt.connect(broker, {
+        clientId: `${state.sharedClientId}-${index}`,
+        clean: true,
+        connectTimeout: 4500,
+        reconnectPeriod: 1200,
       });
-      state.sharedPending = {};
-      state.receivedSharedLibraries = { shortcuts: false, notes: false, recents: false, songs: false, photos: false };
-      state.receivedChurchSettings = false;
-      seedSharedLibraries();
-    });
-    client.on('message', (topic, packet) => {
-      try {
-        const message = JSON.parse(packet.toString());
-        if (topic === SHARED_DISPLAY_TOPIC) receiveSharedDisplay(message);
-        else if (topic === SHARED_SHORTCUTS_TOPIC) receiveSharedLibrary('shortcuts', message);
-        else if (topic === SHARED_NOTES_TOPIC) receiveSharedLibrary('notes', message);
-        else if (topic === SHARED_RECENTS_TOPIC) receiveSharedLibrary('recents', message);
-        else if (topic === SHARED_SONGS_TOPIC) receiveSharedLibrary('songs', message);
-        else if (topic === SHARED_PHOTOS_TOPIC) receiveSharedLibrary('photos', message);
-        else if (topic === SHARED_CHURCH_TOPIC) receiveSharedChurchSettings(message);
-      } catch {}
-    });
-    client.on('close', () => {
-      state.sharedStatus = 'offline';
-      updateSharedStatusUi();
-    });
-    client.on('error', () => {
-      state.sharedStatus = 'offline';
-      updateSharedStatusUi();
-    });
-  } catch {
-    state.sharedStatus = 'offline';
-    updateSharedStatusUi();
-  }
+      state.sharedClients.push(client);
+      if (!state.sharedClient) state.sharedClient = client;
+      client.on('connect', () => {
+        refreshSharedStatus();
+        const sharedTopics = [
+          SHARED_DISPLAY_TOPIC,
+          SHARED_SHORTCUTS_TOPIC,
+          SHARED_NOTES_TOPIC,
+          SHARED_RECENTS_TOPIC,
+          SHARED_SONGS_TOPIC,
+          SHARED_PHOTOS_TOPIC,
+          `${SHARED_PHOTO_ITEMS_TOPIC}/+`,
+          SHARED_PHOTO_REQUEST_TOPIC,
+          SHARED_SYNC_REQUEST_TOPIC,
+          SHARED_CHURCH_TOPIC,
+        ];
+        const subscribeTopics = (attempt = 0) => {
+          if (!client.connected) return;
+          let settled = false;
+          const retry = () => {
+            if (!settled) {
+              settled = true;
+              if (attempt < 6) setTimeout(() => subscribeTopics(attempt + 1), 300 * (attempt + 1));
+            }
+          };
+          const timer = setTimeout(retry, 1800);
+          try {
+            client.subscribe(sharedTopics, { qos: 1 }, (error, granted) => {
+              clearTimeout(timer);
+              if (!error && (!granted || granted.length)) {
+                settled = true;
+                client.bibleSharedSubscribed = true;
+                setTimeout(publishSyncRequest, 350);
+              } else retry();
+            });
+          } catch {
+            clearTimeout(timer);
+            retry();
+          }
+        };
+        subscribeTopics();
+        const pendingEntries = Object.entries(state.sharedPending);
+        setTimeout(() => {
+          pendingEntries.forEach(([pendingKey, pending]) => {
+            const attemptPublish = (attempt = 0) => {
+              if (!client.connected || !state.sharedPending[pendingKey]) return;
+              let settled = false;
+              const retryOrDrop = error => {
+                if (settled) return;
+                settled = true;
+                if (!error) {
+                  delete state.sharedPending[pendingKey];
+                } else if (attempt < 4) {
+                  setTimeout(() => attemptPublish(attempt + 1), 350 * (attempt + 1));
+                }
+              };
+              const timer = setTimeout(() => retryOrDrop(new Error('publish timeout')), 2200);
+              try {
+                client.publish(pending.topic, JSON.stringify(pending.message), { qos: 1, retain: pending.retain !== false }, error => {
+                  clearTimeout(timer);
+                  retryOrDrop(error);
+                });
+              } catch (error) {
+                clearTimeout(timer);
+                retryOrDrop(error);
+              }
+            };
+            attemptPublish();
+          });
+        }, 120);
+        seedSharedLibraries();
+      });
+      client.on('message', (topic, packet) => {
+        try {
+          const message = JSON.parse(packet.toString());
+          if (topic === SHARED_DISPLAY_TOPIC) receiveSharedDisplay(message);
+          else if (topic === SHARED_SHORTCUTS_TOPIC) receiveSharedLibrary('shortcuts', message);
+          else if (topic === SHARED_NOTES_TOPIC) receiveSharedLibrary('notes', message);
+          else if (topic === SHARED_RECENTS_TOPIC) receiveSharedLibrary('recents', message);
+          else if (topic === SHARED_SONGS_TOPIC) receiveSharedLibrary('songs', message);
+          else if (topic === SHARED_PHOTOS_TOPIC) receiveSharedLibrary('photos', message);
+          else if (topic.startsWith(`${SHARED_PHOTO_ITEMS_TOPIC}/`)) receiveSharedPhotoItem(message);
+          else if (topic === SHARED_PHOTO_REQUEST_TOPIC) receiveSharedPhotoRequest(message);
+          else if (topic === SHARED_SYNC_REQUEST_TOPIC) receiveSharedSyncRequest(message);
+          else if (topic === SHARED_CHURCH_TOPIC) receiveSharedChurchSettings(message);
+        } catch {}
+      });
+      client.on('close', refreshSharedStatus);
+      client.on('error', refreshSharedStatus);
+    } catch {}
+  });
+  refreshSharedStatus();
 }
 
 function publishDisplay(payload) {
@@ -861,6 +1159,7 @@ function updateSearchSuggestions(input) {
 
 function pageShell(content, searchValue = '') {
   const churchName = normalizeChurchSettings().churchName || 'Bible';
+  const darkMode = normalizeChurchSettings().appTheme === 'dark';
   return `
     <header class="topbar">
       <div class="topbar-main">
@@ -873,6 +1172,7 @@ function pageShell(content, searchValue = '') {
         </div>
         <div class="church-header-title" title="${escapeAttr(churchName)}"><small>Church</small><strong>${escapeHtml(churchName)}</strong></div>
         <div class="top-actions">
+          <button class="pill-control theme-toggle" type="button" data-action="app-dark-toggle" aria-pressed="${darkMode ? 'true' : 'false'}" title="Turn dark mode ${darkMode ? 'off' : 'on'}">${darkMode ? 'Light' : 'Dark'}</button>
           <button class="pill-control hide-small" type="button" data-action="font-reset" title="Reset reading size">Aa</button>
         </div>
       </div>
@@ -911,14 +1211,16 @@ function projectionSizeClass(items) {
 }
 function resolvePayloadPhotos(payload) {
   const rawPhotos = Array.isArray(payload?.photos) ? payload.photos : [];
-  return rawPhotos.map(photo => {
+  const resolved = rawPhotos.map(photo => {
     const local = state.photos.find(item => item.id === photo?.id);
     return {
       ...photo,
       dataUrl: photo?.dataUrl || local?.dataUrl || '',
       url: photo?.url || local?.url || '',
     };
-  }).filter(photo => photo && (photo.dataUrl || photo.url));
+  });
+  requestMissingPhotoData(resolved.filter(photo => photo?.id && !photo.dataUrl && !photo.url));
+  return resolved.filter(photo => photo && (photo.dataUrl || photo.url));
 }
 function renderDisplayPayload(payload) {
   document.title = 'Bible Display';
@@ -1674,17 +1976,27 @@ function loadImageElement(src) {
     image.src = src;
   });
 }
-function readFileDataUrl(file) {
+function readFileDataUrl(file, onProgress) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
     reader.onerror = reject;
+    reader.onprogress = event => {
+      if (event.lengthComputable && event.total) onProgress?.(event.loaded / event.total);
+    };
     reader.readAsDataURL(file);
   });
 }
-async function resizePhotoFile(file) {
-  const originalDataUrl = await readFileDataUrl(file);
+function photoCanvasDataUrl(canvas, quality = .76) {
+  const jpeg = canvas.toDataURL('image/jpeg', .72);
+  const webp = canvas.toDataURL('image/webp', quality);
+  return webp.startsWith('data:image/webp') && webp.length < jpeg.length ? webp : jpeg;
+}
+async function resizePhotoFile(file, onProgress) {
+  const originalDataUrl = await readFileDataUrl(file, progress => onProgress?.(progress * .42));
+  onProgress?.(.48);
   const image = await loadImageElement(originalDataUrl);
+  onProgress?.(.66);
   const maxWidth = 1280;
   const maxHeight = 1280;
   const scale = Math.min(1, maxWidth / image.naturalWidth, maxHeight / image.naturalHeight);
@@ -1697,8 +2009,11 @@ async function resizePhotoFile(file) {
   context.fillStyle = '#fff';
   context.fillRect(0, 0, width, height);
   context.drawImage(image, 0, 0, width, height);
+  onProgress?.(.88);
+  const dataUrl = photoCanvasDataUrl(canvas, .76);
+  onProgress?.(1);
   return {
-    dataUrl: canvas.toDataURL('image/jpeg', .78),
+    dataUrl,
     width,
     height,
   };
@@ -1718,13 +2033,40 @@ async function resizeLogoFile(file) {
   context.drawImage(image, 0, 0, width, height);
   return canvas.toDataURL('image/png');
 }
+function photoUploadHtml() {
+  const upload = state.photoUpload;
+  if (!upload) return '';
+  const percent = clamp(Math.round(Number(upload.percent) || 0), 0, 100);
+  return `<div class="photo-upload-progress" data-photo-upload role="status" aria-live="polite">
+    <div><strong>${escapeHtml(upload.label || 'Uploading photos')}</strong><span data-photo-upload-percent>${percent}%</span></div>
+    <div class="photo-upload-bar"><i data-photo-upload-fill style="width:${percent}%"></i></div>
+  </div>`;
+}
+function updatePhotoUpload(patch) {
+  state.photoUpload = { ...(state.photoUpload || {}), ...patch };
+  const box = document.querySelector('[data-photo-upload]');
+  if (!box) {
+    if (parseHash().name === 'photos') renderPhotos();
+    return;
+  }
+  const percent = clamp(Math.round(Number(state.photoUpload.percent) || 0), 0, 100);
+  box.querySelector('strong').textContent = state.photoUpload.label || 'Uploading photos';
+  box.querySelector('[data-photo-upload-percent]').textContent = `${percent}%`;
+  box.querySelector('[data-photo-upload-fill]').style.width = `${percent}%`;
+}
 async function handlePhotoFiles(files) {
   const selected = [...(files || [])].filter(file => file.type.startsWith('image/'));
-  if (!selected.length) return;
+  if (!selected.length || state.photoUpload) return;
   const added = [];
-  for (const file of selected) {
+  state.photoUpload = { percent: 0, label: `Preparing photo 1 of ${selected.length}` };
+  renderPhotos();
+  for (const [index, file] of selected.entries()) {
     try {
-      const resized = await resizePhotoFile(file);
+      const updateProgress = progress => updatePhotoUpload({
+        percent: ((index + progress) / selected.length) * 90,
+        label: `Uploading photo ${index + 1} of ${selected.length}`,
+      });
+      const resized = await resizePhotoFile(file, updateProgress);
       added.push({
         id: makeId(),
         name: file.name.replace(/\.[^.]+$/, '') || `Photo ${state.photos.length + added.length + 1}`,
@@ -1735,17 +2077,28 @@ async function handlePhotoFiles(files) {
     } catch {}
   }
   if (!added.length) {
+    state.photoUpload = null;
+    renderPhotos();
     showToast('Could not read photo');
     return;
   }
   try {
+    updatePhotoUpload({ percent: 93, label: 'Saving photos on this device' });
     savePhotosLocal([...added, ...state.photos]);
-    publishPhotos();
     state.photoIndex = 0;
     localStorage.setItem('bible-photo-index', '0');
+    updatePhotoUpload({ percent: 96, label: 'Syncing photos to screen devices' });
+    await publishPhotos(added);
+    updatePhotoUpload({ percent: 100, label: 'Photos ready' });
+    setTimeout(() => {
+      state.photoUpload = null;
+      if (parseHash().name === 'photos') renderPhotos();
+    }, 450);
     renderPhotos();
     showToast(`${added.length} photo${added.length === 1 ? '' : 's'} added`);
   } catch {
+    state.photoUpload = null;
+    renderPhotos();
     showToast('Storage is full. Delete some photos first.');
   }
 }
@@ -1902,14 +2255,14 @@ async function handlePhotoCropSubmit(form) {
   context.fillStyle = '#fff';
   context.fillRect(0, 0, outputWidth, outputHeight);
   context.drawImage(image, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, outputWidth, outputHeight);
-  photo.dataUrl = canvas.toDataURL('image/jpeg', .8);
+  photo.dataUrl = photoCanvasDataUrl(canvas, .78);
   photo.width = outputWidth;
   photo.height = outputHeight;
   photo.crop = crop;
   photo.updatedAt = Date.now();
   try {
     savePhotosLocal(state.photos);
-    publishPhotos();
+    publishPhotos([photo]);
     state.photoModal = null;
     state.photoEditorImage = null;
     renderPhotos();
@@ -1917,6 +2270,20 @@ async function handlePhotoCropSubmit(form) {
   } catch {
     showToast('Storage is full. Crop did not save.');
   }
+}
+function projectPhotoWhenReady(photo) {
+  if (!photo) {
+    showToast('Add a photo first');
+    return false;
+  }
+  if (photoSrc(photo)) {
+    sendPhotosToDisplay([photo], 0, false);
+    return true;
+  }
+  state.pendingPhotoProjectionId = photo.id;
+  requestMissingPhotoData([photo]);
+  showToast('Photo is syncing. It will open automatically.');
+  return false;
 }
 function sendPhotosToDisplay(photos, startIndex = 0, autoSlides = false) {
   const clean = (photos || []).filter(photo => photoSrc(photo)).map(photo => ({
@@ -1960,6 +2327,7 @@ function renderPhotos() {
   document.title = 'Photos | Bible';
   clampPhotoIndex();
   const cards = state.photos.map(photoCardHtml).join('');
+  const uploadHtml = photoUploadHtml();
   app.innerHTML = pageShell(`
     <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Photos</span></nav></div>
     <div class="photos-layout">
@@ -1972,6 +2340,7 @@ function renderPhotos() {
           </div>
         </div>
         <input type="file" data-photo-input accept="image/*" multiple hidden>
+        ${uploadHtml}
         <div class="photos-grid">${cards || '<div class="empty-state small-empty">No photos yet. Add church photos or announcement slides.</div>'}</div>
       </section>
       <div class="photos-sidebar">${photoPreviewPanelHtml()}</div>
@@ -2014,6 +2383,7 @@ function queueChurchPublish() {
 function appThemes() {
   return [
     { id: 'navy', name: 'Midnight Navy', description: 'Modern blue accents', colors: ['#f4f7fb', '#0b2a68', '#ffffff'] },
+    { id: 'dark', name: 'Dark Mode', description: 'Easy night operation', colors: ['#080d16', '#38bdf8', '#e5edf7'] },
     { id: 'classic', name: 'Classic White', description: 'Black and white', colors: ['#ffffff', '#111111', '#e5e5e5'] },
   ];
 }
@@ -2878,14 +3248,14 @@ function bindEvents() {
       localStorage.setItem('bible-photo-index', String(state.photoIndex));
       const photo = state.photos[state.photoIndex];
       renderPhotos();
-      if (photo) sendPhotosToDisplay([photo], 0, false);
+      if (photo) projectPhotoWhenReady(photo);
       return;
     }
     const photoShow = event.target.closest('[data-photo-show]');
     if (photoShow) {
       const photo = state.photos.find(item => item.id === photoShow.dataset.photoShow);
       const index = state.photos.indexOf(photo);
-      if (photo) sendPhotosToDisplay([photo], 0, false);
+      if (photo) projectPhotoWhenReady(photo);
       if (index >= 0) {
         state.photoIndex = index;
         localStorage.setItem('bible-photo-index', String(index));
@@ -2988,6 +3358,13 @@ function bindEvents() {
       localStorage.setItem('bible-reader-scale', 1);
       applyReaderScale();
       showToast('Reading size reset');
+    } else if (type === 'app-dark-toggle') {
+      const current = normalizeChurchSettings();
+      const appTheme = current.appTheme === 'dark' ? 'navy' : 'dark';
+      saveChurchSettingsLocal({ ...current, appTheme });
+      publishChurchSettings();
+      route();
+      showToast(appTheme === 'dark' ? 'Dark mode on' : 'Dark mode off');
     } else if (type === 'menu-toggle') {
       state.menuOpen = !state.menuOpen;
       route();
@@ -3142,6 +3519,7 @@ function bindEvents() {
     if (pickerBook) {
       state.picker = { book: Number(pickerBook.value), chapter: 1, verse: 1 };
       savePicker();
+      loadBook(state.picker.book).catch(() => {});
       renderHome();
       return;
     }
@@ -3296,6 +3674,8 @@ async function init() {
   try {
     await loadBooks();
     await route();
+    setTimeout(() => loadBook(normalizePicker().book).catch(() => {}), 250);
+    warmupBooksInBackground();
   } catch (error) {
     console.error(error);
     errorShell(error);

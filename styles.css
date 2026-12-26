@@ -2728,3 +2728,73 @@ html[data-app-theme="navy"] .theme-choice.active {
   .projection-note-schedule { font-size: calc(clamp(.78rem, 3.7vw, 1rem) * var(--reader-scale, 1)); }
   .projection-note-address { font-size: calc(clamp(.82rem, 4vw, 1.08rem) * var(--reader-scale, 1)); }
 }
+
+/* Optional operator dark mode. */
+html[data-app-theme="dark"] {
+  --dark-gray: #0284c7;
+  --app-bg: #070b12;
+  --app-topbar: rgba(7,11,18,.96);
+  --app-surface: #0d1524;
+  --app-card: #101a2c;
+  --app-card-soft: #152238;
+  --app-input: #0a1220;
+  --app-text: #eef5ff;
+  --app-heading: #ffffff;
+  --app-muted: #9fb2ca;
+  --app-line: #2a3c55;
+  --app-shape: rgba(56,189,248,.085);
+  color-scheme: dark;
+}
+html[data-app-theme="dark"] .theme-toggle {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  box-shadow: inset 0 0 0 1px rgba(56,189,248,.2), 0 4px 16px rgba(2,132,199,.16);
+}
+html[data-app-theme="dark"] .topbar {
+  box-shadow: 0 4px 22px rgba(0,0,0,.28);
+}
+
+/* Photo upload percentage indicator. */
+.photo-upload-progress {
+  margin: 14px 0 18px;
+  padding: 14px 16px 15px;
+  border: 1px solid var(--app-line, #ddd);
+  border-radius: 18px;
+  background: linear-gradient(180deg,var(--app-card,#fff),var(--app-card-soft,#f8f8f8));
+  box-shadow: 0 8px 24px rgba(15,23,42,.07);
+}
+.photo-upload-progress > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  color: var(--app-text,#111);
+  font-size: .94rem;
+}
+.photo-upload-progress strong { font-weight: 850; }
+.photo-upload-progress span {
+  color: var(--dark-gray,#333);
+  font-weight: 950;
+  font-variant-numeric: tabular-nums;
+}
+.photo-upload-bar {
+  height: 10px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--app-input,#eee);
+  border: 1px solid var(--app-line,#ddd);
+}
+.photo-upload-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg,var(--dark-gray,#333),#38bdf8);
+  box-shadow: 0 0 14px rgba(56,189,248,.35);
+  transition: width .18s ease;
+}
+@media (max-width: 610px) {
+  .photo-upload-progress { padding: 12px 13px; border-radius: 15px; }
+  .theme-toggle { min-height: 36px; padding: 0 10px; font-size: .82rem; }
+}
