@@ -4171,3 +4171,322 @@ html[data-app-theme]:not([data-app-theme="classic"]):not([data-app-theme="navy"]
 }
 .home-quick-nav button.active i,
 .home-quick-nav button:hover i { color: rgba(255,255,255,.82); }
+
+/* iOS-inspired purple reference design: soft light workspace, rounded cards, accent colors. */
+:root {
+  --ui-font: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", "Noto Sans Telugu", sans-serif;
+  --accent-color: #7c3aed;
+  --accent-color-2: #a855f7;
+  --accent-color-3: #c084fc;
+  --accent-soft: rgba(124,58,237,.11);
+}
+html[data-accent="purple"] { --accent-color: #7c3aed; --accent-color-2: #a855f7; --accent-color-3: #c084fc; --accent-soft: rgba(124,58,237,.11); }
+html[data-accent="blue"] { --accent-color: #0a84ff; --accent-color-2: #38bdf8; --accent-color-3: #7dd3fc; --accent-soft: rgba(10,132,255,.11); }
+html[data-accent="teal"] { --accent-color: #0f9aab; --accent-color-2: #30b0c7; --accent-color-3: #67e8f9; --accent-soft: rgba(48,176,199,.12); }
+html[data-accent="pink"] { --accent-color: #ff2d92; --accent-color-2: #ff5fa2; --accent-color-3: #f9a8d4; --accent-soft: rgba(255,45,146,.11); }
+html[data-accent="orange"] { --accent-color: #ff9f0a; --accent-color-2: #ffb340; --accent-color-3: #fcd34d; --accent-soft: rgba(255,159,10,.13); }
+html[data-accent="green"] { --accent-color: #30d158; --accent-color-2: #65d466; --accent-color-3: #86efac; --accent-soft: rgba(48,209,88,.12); }
+html[data-app-theme="navy"] {
+  --dark-gray: var(--accent-color);
+  --royal-accent: var(--accent-color);
+  --royal-accent-2: var(--accent-color-2);
+  --royal-accent-3: var(--accent-color-3);
+  --app-bg: #f6f3fc;
+  --app-topbar: rgba(255,255,255,.96);
+  --app-header-bg: #4c1d95;
+  --app-header-bg-2: var(--accent-color);
+  --app-header-text: #ffffff;
+  --app-header-muted: rgba(255,255,255,.78);
+  --app-surface: #ffffff;
+  --app-card: rgba(255,255,255,.96);
+  --app-card-soft: #faf8ff;
+  --app-input: #ffffff;
+  --app-text: #1d1d1f;
+  --app-heading: #1d1d1f;
+  --app-muted: #6e6e73;
+  --app-line: #e6e1f2;
+  --app-shape: var(--accent-soft);
+  color-scheme: light;
+}
+html[data-app-theme="navy"] body {
+  background-color: var(--app-bg);
+  background-image:
+    radial-gradient(circle at 6% 10%, color-mix(in srgb,var(--accent-color) 10%,transparent) 0 110px, transparent 112px),
+    radial-gradient(circle at 93% 4%, color-mix(in srgb,var(--accent-color-2) 12%,transparent) 0 150px, transparent 152px),
+    radial-gradient(circle at 85% 88%, color-mix(in srgb,var(--accent-color) 8%,transparent) 0 130px, transparent 132px);
+}
+html[data-app-theme] .topbar {
+  background: linear-gradient(140deg,#341268 0%,#5b21b6 38%,var(--accent-color) 72%,var(--accent-color-2) 100%) !important;
+  border-bottom: 0 !important;
+  color: #fff;
+  box-shadow: 0 10px 28px color-mix(in srgb,var(--accent-color) 22%,transparent);
+}
+html[data-app-theme] .topbar .search-form {
+  border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.1);
+}
+html[data-app-theme] .topbar .search-form input {
+  min-height: 42px;
+  border-radius: 999px 0 0 999px;
+  border: 0;
+  background: rgba(255,255,255,.94);
+  color: #1d1d1f;
+}
+html[data-app-theme] .topbar .search-submit {
+  min-height: 42px;
+  border-radius: 0 999px 999px 0;
+  border: 0;
+  background: var(--accent-color) !important;
+  color: #fff !important;
+}
+html[data-app-theme] .hamburger,
+html[data-app-theme] .theme-toggle {
+  border-color: rgba(255,255,255,.26) !important;
+  background: rgba(255,255,255,.13) !important;
+  color: #fff !important;
+  box-shadow: none !important;
+}
+html[data-app-theme] .hamburger span { background: #fff !important; }
+.passage-panel,
+.compact-section,
+.books-section,
+.themed-panel,
+.book-browser-panel,
+.preview-panel,
+.shortcut-card,
+.note-card,
+.song-card,
+.photo-card,
+.recent-card,
+.storage-card,
+.theme-picker-card,
+.church-brand-card {
+  border-radius: 22px !important;
+  box-shadow: 0 12px 30px rgba(76,29,149,.08) !important;
+}
+.passage-panel,
+.compact-section,
+.books-section,
+.themed-panel,
+.book-browser-panel {
+  border-top-color: var(--accent-color) !important;
+}
+.button.compact-primary,
+.search-submit,
+.home-quick-nav button.active,
+.number-tile.active,
+.inline-verse-number,
+.inline-show-button,
+.song-show-button,
+.note-show-button,
+.testament-tabs button.active {
+  background: linear-gradient(135deg,var(--accent-color),var(--accent-color-2)) !important;
+  border-color: var(--accent-color) !important;
+  color: #fff !important;
+  box-shadow: 0 6px 16px color-mix(in srgb,var(--accent-color) 22%,transparent) !important;
+}
+.home-quick-nav,
+.song-number-picker,
+.guided-picker {
+  background: color-mix(in srgb,var(--accent-color) 5%,var(--app-card,#fff)) !important;
+  border-color: color-mix(in srgb,var(--accent-color) 22%,var(--app-line,#e6e1f2)) !important;
+}
+.number-tile,
+.pill-control,
+.icon-text-button,
+.button.secondary-light,
+.shortcut-actions button,
+.note-actions button,
+.song-dropdown-footer button,
+.preview-actions button {
+  border-color: color-mix(in srgb,var(--accent-color) 18%,var(--app-line,#e6e1f2)) !important;
+}
+/* Theme-colored full section header strips, matching the reference header/button treatment. */
+.themed-panel > .section-head.slim,
+.compact-section > .section-head.slim {
+  margin: -2px -2px 12px;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 17px;
+  background: linear-gradient(135deg,var(--accent-color),var(--accent-color-2));
+  box-shadow: 0 7px 18px color-mix(in srgb,var(--accent-color) 20%,transparent);
+}
+.themed-panel > .section-head.slim .section-title h2,
+.compact-section > .section-head.slim .section-title h2 {
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  color: #fff !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+.themed-panel > .section-head.slim .section-title h2::before,
+.compact-section > .section-head.slim .section-title h2::before { display: none; }
+.themed-panel > .section-head.slim .section-title p,
+.compact-section > .section-head.slim .section-title p {
+  color: rgba(255,255,255,.78) !important;
+}
+.themed-panel > .section-head.slim .section-actions button,
+.compact-section > .section-head.slim .section-actions button,
+.compact-section > .section-head.slim > .button,
+.compact-section > .section-head.slim > .pill-control {
+  border-color: rgba(255,255,255,.42) !important;
+  background: rgba(255,255,255,.16) !important;
+  color: #fff !important;
+  box-shadow: none !important;
+}
+.compact-section > .section-head.slim .button.compact-primary {
+  background: #fff !important;
+  color: var(--accent-color) !important;
+}
+/* Recent cards now carry bilingual verse text. */
+.recent-card {
+  height: auto;
+  min-height: 104px;
+  align-content: start;
+  justify-items: stretch;
+  gap: 7px;
+  padding: 10px;
+  text-align: left;
+}
+.recent-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.recent-card-top strong {
+  overflow: hidden;
+  color: var(--app-heading,#111) !important;
+  font-size: .82rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.recent-card-top > span {
+  flex: 0 0 auto;
+  color: var(--app-muted,#666) !important;
+  font-size: .66rem;
+  font-weight: 800;
+}
+.recent-verse-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.recent-card .shortcut-verse-text.te {
+  font-size: .72rem;
+  -webkit-line-clamp: 2;
+}
+.recent-card .shortcut-verse-text.en {
+  font-size: .62rem;
+  -webkit-line-clamp: 2;
+}
+/* Simple iOS-style accent color choices in Settings. */
+.accent-color-grid {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 10px;
+}
+.accent-color-choice {
+  min-height: 74px;
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  padding: 9px 7px;
+  border: 1px solid var(--app-line,#e5e5ea);
+  border-radius: 17px;
+  background: var(--app-input,#fff);
+  color: var(--app-text,#111);
+  cursor: pointer;
+  font-size: .72rem;
+  font-weight: 850;
+  box-shadow: 0 4px 12px rgba(0,0,0,.045);
+}
+.accent-color-choice span {
+  width: 31px;
+  height: 31px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(255,255,255,.55), 0 4px 12px rgba(0,0,0,.18);
+}
+.accent-color-choice.active {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 6px 16px rgba(0,0,0,.06);
+}
+/* iOS dark mode: neutral blacks/grays with only the selected accent color, not green. */
+html[data-app-theme="dark"] {
+  --dark-gray: var(--accent-color);
+  --royal-accent: var(--accent-color);
+  --royal-accent-2: var(--accent-color-2);
+  --royal-accent-3: var(--accent-color-3);
+  --royal-green: var(--accent-color);
+  --royal-green-bright: var(--accent-color-2);
+  --app-bg: #000000;
+  --app-topbar: #1c1c1e;
+  --app-header-bg: #1c1c1e;
+  --app-header-bg-2: #000000;
+  --app-header-text: #f2f2f7;
+  --app-header-muted: rgba(235,235,245,.62);
+  --app-surface: #111111;
+  --app-card: #1c1c1e;
+  --app-card-soft: #2c2c2e;
+  --app-input: #1c1c1e;
+  --app-text: #f2f2f7;
+  --app-heading: #ffffff;
+  --app-muted: #98989f;
+  --app-line: #38383a;
+  --app-shape: rgba(255,255,255,.035);
+  color-scheme: dark;
+}
+html[data-app-theme="dark"] body {
+  background: #000 !important;
+  background-image: none !important;
+}
+html[data-app-theme="dark"] .topbar {
+  background: linear-gradient(180deg,#1c1c1e,#111111) !important;
+  border-bottom: 1px solid #38383a !important;
+  box-shadow: 0 8px 24px rgba(0,0,0,.42) !important;
+}
+html[data-app-theme="dark"] .topbar .search-form input {
+  background: #f2f2f7;
+  color: #1d1d1f;
+}
+html[data-app-theme="dark"] .button.compact-primary,
+html[data-app-theme="dark"] .search-submit,
+html[data-app-theme="dark"] .home-quick-nav button.active,
+html[data-app-theme="dark"] .number-tile.active,
+html[data-app-theme="dark"] .inline-verse-number,
+html[data-app-theme="dark"] .inline-show-button,
+html[data-app-theme="dark"] .song-show-button,
+html[data-app-theme="dark"] .note-show-button {
+  background: linear-gradient(135deg,var(--accent-color),var(--accent-color-2)) !important;
+  border-color: var(--accent-color) !important;
+  color: #fff !important;
+  box-shadow: 0 4px 14px color-mix(in srgb,var(--accent-color) 20%,transparent) !important;
+}
+html[data-app-theme="dark"] .passage-panel,
+html[data-app-theme="dark"] .compact-section,
+html[data-app-theme="dark"] .books-section,
+html[data-app-theme="dark"] .themed-panel,
+html[data-app-theme="dark"] .book-browser-panel,
+html[data-app-theme="dark"] .shortcut-card,
+html[data-app-theme="dark"] .note-card,
+html[data-app-theme="dark"] .song-card,
+html[data-app-theme="dark"] .photo-card,
+html[data-app-theme="dark"] .recent-card,
+html[data-app-theme="dark"] .storage-card,
+html[data-app-theme="dark"] .theme-picker-card,
+html[data-app-theme="dark"] .church-brand-card {
+  box-shadow: 0 10px 26px rgba(0,0,0,.34) !important;
+}
+@media (max-width: 700px) {
+  html[data-app-theme] .topbar .search-form input { min-height: 38px; }
+  html[data-app-theme] .topbar .search-submit { min-height: 38px; }
+  .passage-panel,
+  .compact-section,
+  .books-section,
+  .themed-panel,
+  .book-browser-panel,
+  .preview-panel { border-radius: 18px !important; }
+  .accent-color-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

@@ -539,17 +539,22 @@ function publishPhotos(changedPhotos = []) {
 }
 function normalizeChurchSettings(value = state.church) {
   const themes = ['classic', 'xbox', 'midnight', 'royal', 'violet'];
-  const appThemes = ['navy', 'classic', 'dark', 'midnight', 'royal', 'violet'];
+  const accents = ['purple', 'blue', 'teal', 'pink', 'orange', 'green'];
   return {
     churchName: String(value?.churchName || '').trim().slice(0, 90),
     logo: String(value?.logo || ''),
     theme: themes.includes(value?.theme) ? value.theme : 'classic',
-    appTheme: appThemes.includes(value?.appTheme) ? value.appTheme : 'navy',
+    appTheme: value?.appTheme === 'dark' ? 'dark' : 'navy',
+    accent: accents.includes(value?.accent) ? value.accent : 'purple',
   };
 }
 function applyAppTheme() {
-  const appTheme = normalizeChurchSettings().appTheme || 'navy';
+  const settings = normalizeChurchSettings();
+  const appTheme = settings.appTheme || 'navy';
   document.documentElement.dataset.appTheme = appTheme;
+  document.documentElement.dataset.accent = settings.accent || 'purple';
+  const accentHex = accentColors().find(accent => accent.id === settings.accent)?.color || '#7c3aed';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appTheme === 'dark' ? '#000000' : accentHex);
   const darkMode = appTheme === 'dark';
   document.querySelectorAll('[data-action="app-dark-toggle"]').forEach(button => {
     button.textContent = darkMode ? 'Switch to Light' : 'Switch to Dark';
@@ -1399,12 +1404,34 @@ function updateShortcutVerseTexts() {
     button.innerHTML = `<span class="shortcut-verse-head">${escapeHtml(formatRef(ref))}</span><span class="shortcut-verse-copy">${shortcutVerseTextHtml(ref)}</span>`;
   });
 }
+function recentVerseTextHtml(entry) {
+  const refs = normalizeRefs(entry?.refs || []);
+  if (!refs.length) return '';
+  const rows = refs.map(ref => verseRowForRef(ref));
+  if (rows.some(row => !row)) return '<span class="shortcut-verse-loading">Loading Telugu verse…</span>';
+  const telugu = rows.map(row => row[3]).join(' ');
+  const english = rows.map(row => row[2]).join(' ');
+  return `<span class="shortcut-verse-text te">${escapeHtml(summarizeText(telugu, 150))}</span><span class="shortcut-verse-text en">${escapeHtml(summarizeText(english, 120))}</span>`;
+}
+function updateRecentVerseTexts() {
+  document.querySelectorAll('.recent-card[data-recent-open]').forEach(button => {
+    const entry = state.recents.find(item => item.id === button.dataset.recentOpen);
+    const target = button.querySelector('.recent-verse-copy');
+    if (entry && target) target.innerHTML = recentVerseTextHtml(entry);
+  });
+}
 function preloadShortcutBooks() {
-  const ids = [...new Set(state.shortcuts.flatMap(shortcut => normalizeRefs(shortcut.refs || []).map(ref => Number(ref.book))).filter(Boolean))];
+  const ids = [...new Set([
+    ...state.shortcuts.flatMap(shortcut => normalizeRefs(shortcut.refs || []).map(ref => Number(ref.book))),
+    ...state.recents.flatMap(entry => normalizeRefs(entry.refs || []).map(ref => Number(ref.book))),
+  ].filter(Boolean))];
   const missing = ids.filter(id => !state.bookData.has(id));
   if (!missing.length) return;
   Promise.all(missing.map(id => loadBook(id))).then(() => {
-    if (parseHash().name === 'home') updateShortcutVerseTexts();
+    if (parseHash().name === 'home') {
+      updateShortcutVerseTexts();
+      updateRecentVerseTexts();
+    }
   }).catch(() => {});
 }
 function shortcutsSectionHtml() {
@@ -1444,8 +1471,8 @@ function shortcutsSectionHtml() {
 function recentsSectionHtml() {
   const cards = state.recents.slice(0, 8).map(entry => `
     <button class="recent-card" type="button" data-recent-open="${escapeAttr(entry.id)}">
-      <strong>${escapeHtml(entry.label || 'Recent verses')}</strong>
-      <span>${new Date(entry.openedAt || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+      <span class="recent-card-top"><strong>${escapeHtml(entry.label || 'Recent verses')}</strong><span>${new Date(entry.openedAt || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></span>
+      <span class="recent-verse-copy">${recentVerseTextHtml(entry)}</span>
     </button>`).join('');
   return `
     <section class="library-section compact-section" id="recent">
@@ -2501,14 +2528,14 @@ function queueChurchPublish() {
   clearTimeout(churchPublishTimer);
   churchPublishTimer = setTimeout(publishChurchSettings, 800);
 }
-function appThemes() {
+function accentColors() {
   return [
-    { id: 'navy', name: 'Midnight Navy', description: 'Modern blue accents', colors: ['#f4f7fb', '#0b2a68', '#ffffff'] },
-    { id: 'dark', name: 'Royal Black', description: 'Xbox green glow', colors: ['#000000', '#107c10', '#9bf00b'] },
-    { id: 'classic', name: 'Classic White', description: 'Black and white', colors: ['#ffffff', '#111111', '#e5e5e5'] },
-    { id: 'midnight', name: 'Midnight Sky', description: 'Dark blue stage', colors: ['#070b12', '#38bdf8', '#f8fafc'] },
-    { id: 'royal', name: 'Royal Blue', description: 'Deep blue auditorium', colors: ['#071536', '#4da3ff', '#ffffff'] },
-    { id: 'violet', name: 'Worship Violet', description: 'Purple royal stage', colors: ['#16071f', '#d98bff', '#fff7ff'] },
+    { id: 'purple', name: 'Purple', color: '#7c3aed' },
+    { id: 'blue', name: 'Blue', color: '#0a84ff' },
+    { id: 'teal', name: 'Teal', color: '#30b0c7' },
+    { id: 'pink', name: 'Pink', color: '#ff2d92' },
+    { id: 'orange', name: 'Orange', color: '#ff9f0a' },
+    { id: 'green', name: 'Green', color: '#30d158' },
   ];
 }
 function projectionThemes() {
@@ -2575,12 +2602,11 @@ async function renderSettings() {
           </div>
         </section>
         <section class="theme-picker-card app-theme-card">
-          <div class="settings-subhead"><h3>App theme</h3><p>Modern colors for this operator app.</p></div>
+          <div class="settings-subhead"><h3>App theme</h3><p>Change colors and dark mode.</p></div>
           <button class="pill-control settings-dark-toggle" type="button" data-action="app-dark-toggle" aria-pressed="${normalizeChurchSettings().appTheme === 'dark' ? 'true' : 'false'}">${normalizeChurchSettings().appTheme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}</button>
-          <div class="theme-choice-grid app-theme-grid">${appThemes().map(theme => `
-            <button type="button" class="theme-choice ${normalizeChurchSettings().appTheme === theme.id ? 'active' : ''}" data-app-theme-choice="${theme.id}">
-              <span class="theme-swatch" style="background:linear-gradient(135deg,${theme.colors[0]} 0 48%,${theme.colors[1]} 48% 68%,${theme.colors[2]} 68%)"></span>
-              <strong>${theme.name}</strong><small>${theme.description}</small>
+          <div class="accent-color-grid" aria-label="App colors">${accentColors().map(accent => `
+            <button type="button" class="accent-color-choice ${normalizeChurchSettings().accent === accent.id ? 'active' : ''}" data-accent-choice="${accent.id}" aria-label="${escapeAttr(accent.name)} theme color">
+              <span style="background:${escapeAttr(accent.color)}"></span><strong>${accent.name}</strong>
             </button>`).join('')}</div>
         </section>
         <section class="theme-picker-card screen-theme-card">
@@ -3541,6 +3567,12 @@ function bindEvents() {
       return;
     }
 
+    const accentChoice = event.target.closest('[data-accent-choice]');
+    if (accentChoice) {
+      updateChurchSettings({ accent: accentChoice.dataset.accentChoice });
+      showToast('App color updated');
+      return;
+    }
     const appThemeChoice = event.target.closest('[data-app-theme-choice]');
     if (appThemeChoice) {
       updateChurchSettings({ appTheme: appThemeChoice.dataset.appThemeChoice });
