@@ -1964,7 +1964,7 @@ function renderSongs() {
   document.title = 'Songs | verseVIEW';
   const previousModalScroll = state.songModal?.open ? (document.querySelector('.modal-backdrop .shortcut-modal')?.scrollTop || 0) : 0;
   const validRecent = state.recentSongs.map(id => state.songs.find(song => song.id === id)).filter(Boolean).slice(0, 6);
-  const recentHtml = validRecent.length ? `
+  const recentHtml = validRecent.length && !normalizeSpaces(state.songSearch || '') ? `
     <section class="song-browser-strip recently-viewed-strip">
       <div class="song-strip-title"><h3>RECENTLY VIEWED</h3><span>${validRecent.length}</span></div>
       <div class="recent-song-row">${validRecent.map(song => `<button type="button" data-song-show="${escapeAttr(song.id)}"><strong>${songNumberValue(song.number) ? `#${songNumberValue(song.number)} ` : ''}${escapeHtml(song.title)}</strong><span>Tap to show</span></button>`).join('')}</div>
@@ -3801,6 +3801,8 @@ function bindEvents() {
       state.songSearch = event.target.value;
       const results = document.querySelector('[data-song-results]');
       if (results) results.innerHTML = songsResultsHtml();
+      const recentStrip = document.querySelector('.recently-viewed-strip');
+      if (recentStrip) recentStrip.hidden = Boolean(normalizeSpaces(state.songSearch));
       return;
     }
     if (event.target.matches('.search-form input[type="search"]')) updateSearchSuggestions(event.target);
