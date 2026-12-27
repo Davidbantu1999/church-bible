@@ -1,6 +1,8 @@
 const app = document.getElementById('app');
 const toast = document.getElementById('toast');
 
+const APP_NAME = 'verseVIEW';
+const APP_VERSION = '10.0.0';
 const state = {
   books: [],
   bookCache: new Map(),
@@ -18,6 +20,8 @@ const state = {
   songModal: null,
   songs: loadStored('bible-songs', []),
   songSearch: '',
+  expandedSongs: new Set(),
+  homeLibrary: 'shortcuts',
   songLetter: 'all',
   songCategory: 'all',
   recentSongs: loadStored('bible-recent-songs', []),
@@ -479,8 +483,8 @@ function publishRecents() {
   firebaseSetSection('recents', state.recents, libraryUpdatedAt('bible-recent-verses'));
 }
 function saveSongsLocal(items, updatedAt = Date.now()) {
-  state.songs = items;
-  saveStored('bible-songs', items);
+  state.songs = ensureUniqueSongNumbers(items);
+  saveStored('bible-songs', state.songs);
   localStorage.setItem('bible-songs-updated-at', String(updatedAt));
 }
 function publishSongs() {
@@ -829,7 +833,7 @@ function openDisplayWindow() {
     return state.displayWindow;
   }
   const url = displayLink();
-  const win = window.open(url, 'BibleSecondScreen', 'popup=yes,width=1280,height=720');
+  const win = window.open(url, 'verseVIEWSecondScreen', 'popup=yes,width=1280,height=720');
   if (!win) {
     showToast('Popup blocked. Allow popups, then press Open second screen again.');
     return null;
@@ -1112,8 +1116,8 @@ function menuHtml() {
   return `
     <div class="menu-layer ${state.menuOpen ? 'open' : ''}" aria-hidden="${state.menuOpen ? 'false' : 'true'}">
       <button class="menu-backdrop" type="button" data-action="menu-close" aria-label="Close menu"></button>
-      <aside class="menu-panel" aria-label="Bible menu">
-        <div class="menu-title"><span class="brand-icon small">✝</span><div><strong>Bible</strong><small>Projection controls</small></div></div>
+      <aside class="menu-panel" aria-label="verseVIEW menu">
+        <div class="menu-title"><span class="brand-icon small">✝</span><div><strong>verseVIEW</strong><small>Version 10.0.0</small></div></div>
         <button class="menu-item" type="button" data-action="goto-home"><span>Home</span><small>fast verse picker</small></button>
         <button class="menu-item primary-menu-item" type="button" data-action="open-display"><span>Open 2nd screen</span><small>projector window</small></button>
         <button class="menu-item" type="button" data-action="copy-display-link"><span>Copy display link</span><small>use on any device</small></button>
@@ -1158,16 +1162,16 @@ function updateSearchSuggestions(input) {
 }
 
 function pageShell(content, searchValue = '') {
-  const churchName = normalizeChurchSettings().churchName || 'Bible';
+  const churchName = normalizeChurchSettings().churchName || 'Church';
   const darkMode = normalizeChurchSettings().appTheme === 'dark';
   return `
     <header class="topbar">
       <div class="topbar-main">
         <div class="top-left">
           <button class="hamburger ${state.menuOpen ? 'active' : ''}" type="button" data-action="menu-toggle" aria-label="Open menu" aria-expanded="${state.menuOpen ? 'true' : 'false'}"><span></span><span></span><span></span></button>
-          <a class="brand" href="#/" aria-label="Bible home">
+          <a class="brand" href="#/" aria-label="verseVIEW home">
             <span class="brand-icon">✝</span>
-            <span class="brand-text"><span>Bible</span><small>English • తెలుగు</small></span>
+            <span class="brand-text"><span>verseVIEW</span><small>${APP_VERSION} • English • తెలుగు</small></span>
           </a>
         </div>
         <div class="church-header-title" title="${escapeAttr(churchName)}"><small>Church</small><strong>${escapeHtml(churchName)}</strong></div>
@@ -1215,6 +1219,7 @@ function resolvePayloadPhotos(payload) {
     const local = state.photos.find(item => item.id === photo?.id);
     return {
       ...photo,
+      name: photo?.name || local?.name || '',
       dataUrl: photo?.dataUrl || local?.dataUrl || '',
       url: photo?.url || local?.url || '',
     };
@@ -1223,7 +1228,7 @@ function resolvePayloadPhotos(payload) {
   return resolved.filter(photo => photo && (photo.dataUrl || photo.url));
 }
 function renderDisplayPayload(payload) {
-  document.title = 'Bible Display';
+  document.title = 'verseVIEW Display';
   const themeClass = projectionThemeClass();
   const items = payload?.items || [];
   if (payload?.type !== 'photos' && photoSlideTimer) {
@@ -1249,8 +1254,7 @@ function renderDisplayPayload(payload) {
         </div>
         ${projectionBrandingHtml()}
         <div class="projection-photo-stage">
-          <img src="${escapeAttr(src)}" alt="${escapeAttr(photo.name || 'Photo')}">
-          ${photo.name ? `<div class="projection-photo-caption"><strong>${escapeHtml(photo.name)}</strong><span>${index + 1} / ${photos.length}</span></div>` : ''}
+          <img src="${escapeAttr(src)}" alt="Projected photo">
         </div>
       </main>`;
     if (payload.autoSlides && photos.length > 1) {
@@ -1625,6 +1629,34 @@ function handleNoteSubmit(form) {
 
 const TELUGU_BROWSE_LETTERS = Array.from('అఆఇఈఉఊఎఏఐఒఓకఖగఘచజడతదధనపఫబభమయరలవశషసహ');
 const ENGLISH_BROWSE_LETTERS = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+function songNumberValue(value) {
+  const number = parseInt(String(value ?? '').trim(), 10);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+function nextSongNumber(excludeId = null, songs = state.songs) {
+  const used = new Set((songs || [])
+    .filter(song => song && song.id !== excludeId)
+    .map(song => songNumberValue(song.number))
+    .filter(Boolean));
+  let number = 1;
+  while (used.has(number)) number += 1;
+  return number;
+}
+function ensureUniqueSongNumbers(items) {
+  const used = new Set();
+  return (Array.isArray(items) ? items : []).map(song => {
+    let number = songNumberValue(song?.number);
+    if (!number || used.has(number)) {
+      number = 1;
+      while (used.has(number)) number += 1;
+    }
+    used.add(number);
+    return { ...song, number };
+  });
+}
+function songLyricsPreview(song, limit = 76) {
+  return summarizeText((song?.sections || []).map(section => section.lyrics || '').join(' '), limit);
+}
 function normalizeSongSections(sections) {
   return (Array.isArray(sections) ? sections : []).map((section, index) => ({
     id: section?.id || makeId(),
@@ -1643,11 +1675,11 @@ function songCategory(song) {
   return String(song?.category || 'General').trim() || 'General';
 }
 function songSearchText(song) {
-  return `${song.title || ''} ${songCategory(song)} ${(song.sections || []).map(section => `${section.label || ''} ${section.lyrics || ''}`).join(' ')}`.toLocaleLowerCase();
+  return `${songNumberValue(song.number) || ''} ${song.title || ''} ${songCategory(song)} ${(song.sections || []).map(section => `${section.label || ''} ${section.lyrics || ''}`).join(' ')}`.toLocaleLowerCase();
 }
 function filteredSongs() {
   const query = normalizeSpaces(state.songSearch || '').toLocaleLowerCase();
-  return state.songs.filter(song => {
+  return state.songs.slice().sort((a, b) => (songNumberValue(a.number) || 99999) - (songNumberValue(b.number) || 99999) || String(a.title || '').localeCompare(String(b.title || ''))).filter(song => {
     if (query && !songSearchText(song).includes(query)) return false;
     if (state.songCategory !== 'all' && songCategory(song) !== state.songCategory) return false;
     if (state.songLetter !== 'all') {
@@ -1678,9 +1710,14 @@ function songModalHtml() {
     <div class="modal-backdrop" data-song-modal-backdrop>
       <form class="shortcut-modal song-modal" data-song-form aria-label="Song lyrics editor">
         <div class="modal-head"><h2>${modal.id ? 'Edit song' : 'Add song'}</h2><button type="button" data-action="song-close" aria-label="Close">×</button></div>
-        <label class="field-label">Song name
-          <input name="title" required value="${escapeAttr(modal.title || '')}" placeholder="Song name" autocomplete="off">
-        </label>
+        <div class="picker-select-row song-number-title-row">
+          <label class="field-label">Song number
+            <input type="number" name="number" min="1" step="1" inputmode="numeric" value="${escapeAttr(songNumberValue(modal.number) || nextSongNumber(modal.id))}" placeholder="1" autocomplete="off">
+          </label>
+          <label class="field-label">Song name
+            <input name="title" required value="${escapeAttr(modal.title || '')}" placeholder="Song name" autocomplete="off">
+          </label>
+        </div>
         <div class="picker-select-row">
           <label class="field-label">Language
             <select name="language">${optionsHtml(['english', 'telugu'], modal.language || 'english', value => value === 'telugu' ? 'Telugu' : 'English')}</select>
@@ -1713,6 +1750,7 @@ function openSongEditor(song = null) {
     sections: (song.sections || []).map(section => ({ ...section })),
   } : {
     id: null,
+    number: nextSongNumber(),
     title: '',
     language: 'english',
     category: '',
@@ -1724,6 +1762,7 @@ function openSongEditor(song = null) {
 function captureSongModal() {
   const form = document.querySelector('[data-song-form]');
   if (!form || !state.songModal) return;
+  state.songModal.number = form.querySelector('input[name="number"]')?.value || '';
   state.songModal.title = form.querySelector('input[name="title"]')?.value || '';
   state.songModal.language = form.querySelector('select[name="language"]')?.value || 'english';
   state.songModal.category = form.querySelector('input[name="category"]')?.value || '';
@@ -1759,6 +1798,7 @@ function sendSongToDisplay(song, sectionId = null) {
     items: [],
     song: {
       id: song.id || makeId(),
+      number: songNumberValue(song.number),
       title: String(song.title || 'Song').trim() || 'Song',
       language: songLanguage(song),
       category: songCategory(song),
@@ -1769,6 +1809,10 @@ function sendSongToDisplay(song, sectionId = null) {
   showToast(sectionId ? 'Song part sent to second screen' : 'Song sent to second screen');
 }
 function handleSongSubmit(form) {
+  const requestedNumber = songNumberValue(form.querySelector('input[name="number"]')?.value);
+  const editingId = state.songModal?.id || null;
+  let number = requestedNumber || nextSongNumber(editingId);
+  const numberUsed = state.songs.some(song => song.id !== editingId && songNumberValue(song.number) === number);
   const title = String(form.querySelector('input[name="title"]')?.value || '').trim();
   const language = String(form.querySelector('select[name="language"]')?.value || 'english').trim();
   const category = String(form.querySelector('input[name="category"]')?.value || '').trim() || 'General';
@@ -1785,8 +1829,17 @@ function handleSongSubmit(form) {
     showToast('Add at least one lyrics part');
     return;
   }
+  if (numberUsed) {
+    const suggested = nextSongNumber(editingId);
+    const input = form.querySelector('input[name="number"]');
+    if (input) input.value = String(suggested);
+    state.songModal.number = String(suggested);
+    showToast(`Song number ${number} is already used — new number ${suggested} added`);
+    return;
+  }
   const song = {
-    id: state.songModal?.id || makeId(),
+    id: editingId || makeId(),
+    number,
     title,
     language,
     category,
@@ -1809,18 +1862,28 @@ function handleSongSubmit(form) {
 function songCardHtml(song) {
   const sections = normalizeSongSections(song.sections);
   const language = songLanguage(song);
+  const number = songNumberValue(song.number);
+  const expanded = state.expandedSongs.has(song.id);
+  const preview = songLyricsPreview(song, 68) || 'No lyrics yet';
   const partRows = sections.map(section => `
     <div class="song-part-row">
-      <div><strong>${escapeHtml(section.label)}</strong><span>${escapeHtml(summarizeText(section.lyrics, 82))}</span></div>
+      <div><strong>${escapeHtml(section.label)}</strong><span>${escapeHtml(section.lyrics)}</span></div>
       <button type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}">Show</button>
     </div>`).join('');
   return `
-    <article class="song-card ${language}-song-card">
+    <article class="song-card ${language}-song-card ${expanded ? 'expanded' : ''}">
       <div class="song-card-head">
-        <div><h3>${escapeHtml(song.title || 'Song')}</h3><p>${escapeHtml(songCategory(song))} • ${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p></div>
-        <button class="song-show-button" type="button" data-song-show="${escapeAttr(song.id)}">Show</button>
+        <div class="song-title-block">
+          <span class="song-number-badge">${number ? `#${number}` : '#—'}</span>
+          <div class="song-title-copy"><h3>${escapeHtml(song.title || 'Song')}</h3><p>${escapeHtml(songCategory(song))} • ${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p></div>
+        </div>
+        <div class="song-head-actions">
+          <button class="song-show-button" type="button" data-song-show="${escapeAttr(song.id)}">Show</button>
+          <button class="song-dropdown-toggle" type="button" data-song-toggle="${escapeAttr(song.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${expanded ? 'Close lyrics' : 'Open lyrics'}"><span>Lyrics</span><b>${expanded ? '▴' : '▾'}</b></button>
+        </div>
       </div>
-      <div class="song-parts-preview">${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}</div>
+      <p class="song-lyric-snippet">${escapeHtml(preview)}</p>
+      <div class="song-lyrics-dropdown ${expanded ? 'open' : ''}"><div class="song-lyrics-dropdown-inner">${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}</div></div>
       <div class="song-actions">
         <button type="button" data-song-edit="${escapeAttr(song.id)}">Edit parts</button>
         <button type="button" data-song-delete="${escapeAttr(song.id)}">Delete</button>
@@ -1866,6 +1929,7 @@ function normalizeImportedSong(raw, index) {
   if (!sections.length) return null;
   return {
     id: makeId(),
+    number: songNumberValue(raw.number || raw.songNumber || raw.no || raw.id),
     title,
     language,
     category,
@@ -1912,22 +1976,17 @@ function songsResultsHtml() {
   </div>`;
 }
 function renderSongs() {
-  document.title = 'Songs | Bible';
+  document.title = 'Songs | verseVIEW';
   const previousModalScroll = state.songModal?.open ? (document.querySelector('.modal-backdrop .shortcut-modal')?.scrollTop || 0) : 0;
   const matching = filteredSongs();
   const teluguSongs = matching.filter(song => songLanguage(song) === 'telugu');
   const englishSongs = matching.filter(song => songLanguage(song) === 'english');
-  const categories = songCategories();
   const validRecent = state.recentSongs.map(id => state.songs.find(song => song.id === id)).filter(Boolean).slice(0, 6);
   const recentHtml = validRecent.length ? `
     <section class="song-browser-strip recently-viewed-strip">
       <div class="song-strip-title"><h3>RECENTLY VIEWED</h3><span>${validRecent.length}</span></div>
-      <div class="recent-song-row">${validRecent.map(song => `<button type="button" data-song-show="${escapeAttr(song.id)}"><strong>${escapeHtml(song.title)}</strong><span>${escapeHtml(songCategory(song))}</span></button>`).join('')}</div>
+      <div class="recent-song-row">${validRecent.map(song => `<button type="button" data-song-show="${escapeAttr(song.id)}"><strong>${songNumberValue(song.number) ? `#${songNumberValue(song.number)} ` : ''}${escapeHtml(song.title)}</strong><span>${escapeHtml(songCategory(song))}</span></button>`).join('')}</div>
     </section>` : '';
-  const letterButtons = ['all', ...ENGLISH_BROWSE_LETTERS, ...TELUGU_BROWSE_LETTERS].map(letter => `
-    <button type="button" class="${state.songLetter === letter ? 'active' : ''}" data-song-letter="${escapeAttr(letter)}">${letter === 'all' ? 'All' : escapeHtml(letter)}</button>`).join('');
-  const categoryButtons = ['all', ...categories].map(category => `
-    <button type="button" class="${state.songCategory === category ? 'active' : ''}" data-song-category="${escapeAttr(category)}">${category === 'all' ? 'All' : escapeHtml(category)}</button>`).join('');
   app.innerHTML = pageShell(`
     <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Songs</span></nav></div>
     <div class="songs-layout upgraded-songs-layout">
@@ -1942,17 +2001,9 @@ function renderSongs() {
         <input type="file" data-song-import-input accept=".json,application/json" hidden>
         <div class="song-search-row">
           <span class="search-icon">⌕</span>
-          <input type="search" data-song-search value="${escapeAttr(state.songSearch)}" placeholder="Search song name, lyrics, or category" autocomplete="off">
+          <input type="search" data-song-search value="${escapeAttr(state.songSearch)}" placeholder="Search song number, name, or lyrics" autocomplete="off">
         </div>
         ${recentHtml}
-        <section class="song-browser-strip">
-          <div class="song-strip-title"><h3>BROWSE BY LETTER</h3></div>
-          <div class="letter-filter-row">${letterButtons}</div>
-        </section>
-        <section class="song-browser-strip">
-          <div class="song-strip-title"><h3>BROWSE BY CATEGORY</h3></div>
-          <div class="category-filter-row">${categoryButtons}</div>
-        </section>
         <div data-song-results>${songsResultsHtml()}</div>
       </section>
       <div class="songs-sidebar">${previewPanelHtml()}</div>
@@ -2142,7 +2193,7 @@ function photoCardHtml(photo, index) {
         <strong>${escapeHtml(photo.name || 'Photo')}</strong>
         <div class="photo-actions">
           <button type="button" data-photo-show="${escapeAttr(photo.id)}">Show</button>
-          <button type="button" data-photo-edit="${escapeAttr(photo.id)}">Crop</button>
+          <button type="button" data-photo-edit="${escapeAttr(photo.id)}">Edit</button>
           <button type="button" data-photo-delete="${escapeAttr(photo.id)}">Delete</button>
         </div>
       </div>
@@ -2157,6 +2208,7 @@ function photoCropValue(photo) {
   };
 }
 function photoAspectValue(aspect, imageWidth, imageHeight) {
+  if (aspect === '9:16') return 9 / 16;
   if (aspect === '4:3') return 4 / 3;
   if (aspect === '1:1') return 1;
   if (aspect === 'original') return imageWidth / imageHeight;
@@ -2201,12 +2253,15 @@ function photoModalHtml() {
   const crop = photoCropValue(state.photoModal);
   return `
     <div class="modal-backdrop" data-photo-modal-backdrop>
-      <form class="shortcut-modal photo-modal" data-photo-form aria-label="Crop photo">
-        <div class="modal-head"><h2>Crop photo</h2><button type="button" data-action="photo-close" aria-label="Close">×</button></div>
+      <form class="shortcut-modal photo-modal" data-photo-form aria-label="Edit photo">
+        <div class="modal-head"><h2>Edit photo</h2><button type="button" data-action="photo-close" aria-label="Close">×</button></div>
+        <label class="field-label">Photo name <span class="optional-label">operator only — hidden on screen 2</span>
+          <input name="photoName" maxlength="90" value="${escapeAttr(state.photoModal.name || '')}" placeholder="Photo name" autocomplete="off">
+        </label>
         <canvas data-photo-crop-canvas class="photo-crop-canvas" aria-label="Crop preview"></canvas>
         <div class="picker-select-row photo-crop-row">
           <label class="field-label">Shape
-            <select name="aspect" data-photo-crop="aspect">${optionsHtml(['16:9', '4:3', '1:1', 'original'], crop.aspect)}</select>
+            <select name="aspect" data-photo-crop="aspect">${optionsHtml(['16:9', '9:16', '4:3', '1:1', 'original'], crop.aspect)}</select>
           </label>
           <label class="field-label">Zoom
             <input type="range" name="zoom" data-photo-crop="zoom" min="1" max="3" step="0.05" value="${crop.zoom}">
@@ -2222,7 +2277,7 @@ function photoModalHtml() {
         </div>
         <div class="modal-actions">
           <button class="button secondary-light" type="button" data-action="photo-close">Cancel</button>
-          <button class="button compact-primary" type="submit">Save crop</button>
+          <button class="button compact-primary" type="submit">Save photo</button>
         </div>
       </form>
     </div>`;
@@ -2244,6 +2299,24 @@ async function handlePhotoCropSubmit(form) {
     return;
   }
   const crop = photoCropValue(state.photoModal);
+  const originalCrop = photoCropValue(photo);
+  const cropUnchanged = JSON.stringify(originalCrop) === JSON.stringify(crop);
+  const nextName = String(form.querySelector('input[name="photoName"]')?.value || '').trim();
+  if (nextName) photo.name = nextName.slice(0, 90);
+  if (cropUnchanged) {
+    photo.updatedAt = Date.now();
+    try {
+      savePhotosLocal(state.photos);
+      publishPhotos([photo]);
+      state.photoModal = null;
+      state.photoEditorImage = null;
+      renderPhotos();
+      showToast('Photo saved');
+    } catch {
+      showToast('Could not save photo name');
+    }
+    return;
+  }
   const image = state.photoEditorImage;
   const rect = photoCropRect(image.naturalWidth, image.naturalHeight, crop);
   const outputWidth = Math.min(1400, Math.max(900, Math.round(rect.sw)));
@@ -2266,7 +2339,7 @@ async function handlePhotoCropSubmit(form) {
     state.photoModal = null;
     state.photoEditorImage = null;
     renderPhotos();
-    showToast('Photo crop saved');
+    showToast('Photo saved');
   } catch {
     showToast('Storage is full. Crop did not save.');
   }
@@ -2288,7 +2361,6 @@ function projectPhotoWhenReady(photo) {
 function sendPhotosToDisplay(photos, startIndex = 0, autoSlides = false) {
   const clean = (photos || []).filter(photo => photoSrc(photo)).map(photo => ({
     id: photo.id || makeId(),
-    name: String(photo.name || 'Photo'),
     url: photo.url || '',
     width: photo.width || 0,
     height: photo.height || 0,
@@ -2324,7 +2396,7 @@ function stepPhoto(delta) {
   if (readDisplayState().type === 'photos') showCurrentPhotoToDisplay();
 }
 function renderPhotos() {
-  document.title = 'Photos | Bible';
+  document.title = 'Photos | verseVIEW';
   clampPhotoIndex();
   const cards = state.photos.map(photoCardHtml).join('');
   const uploadHtml = photoUploadHtml();
@@ -2383,7 +2455,7 @@ function queueChurchPublish() {
 function appThemes() {
   return [
     { id: 'navy', name: 'Midnight Navy', description: 'Modern blue accents', colors: ['#f4f7fb', '#0b2a68', '#ffffff'] },
-    { id: 'dark', name: 'Dark Mode', description: 'Easy night operation', colors: ['#080d16', '#38bdf8', '#e5edf7'] },
+    { id: 'dark', name: 'Dark Mode', description: 'True black night operation', colors: ['#000000', '#0284c7', '#f7f7f7'] },
     { id: 'classic', name: 'Classic White', description: 'Black and white', colors: ['#ffffff', '#111111', '#e5e5e5'] },
   ];
 }
@@ -2413,13 +2485,13 @@ function fitProjectionSongLayout() {
 function projectionBrandingHtml(waiting = false) {
   const church = normalizeChurchSettings();
   if (!church.logo && !church.churchName) {
-    return waiting ? '<div class="waiting-mark">✝</div><h1>Bible</h1>' : '';
+    return waiting ? '<div class="waiting-mark">✝</div><h1>verseVIEW</h1>' : '';
   }
   const logo = church.logo ? `<img src="${escapeAttr(church.logo)}" alt="">` : '<span>✝</span>';
-  return `<div class="projection-brand ${waiting ? 'waiting-brand' : ''}">${logo}<strong>${escapeHtml(church.churchName || 'Bible')}</strong></div>`;
+  return `<div class="projection-brand ${waiting ? 'waiting-brand' : ''}">${logo}<strong>${escapeHtml(church.churchName || 'verseVIEW')}</strong></div>`;
 }
 async function renderSettings() {
-  document.title = 'Settings | Bible';
+  document.title = 'Settings | verseVIEW';
   const appBytes = localStorageBytes();
   let usage = 0;
   let quota = 0;
@@ -2475,7 +2547,7 @@ async function renderSettings() {
           <p>${percent}% used${quota ? ` of ${formatBytes(quota)}` : ''}</p>
         </article>
         <article class="storage-card">
-          <span>Bible app data</span><strong>${formatBytes(appBytes)}</strong><p>Shortcuts, notes, songs, recents, and settings saved here.</p>
+          <span>verseVIEW app data</span><strong>${formatBytes(appBytes)}</strong><p>Shortcuts, notes, songs, recents, and settings saved here.</p>
         </article>
         <article class="storage-card cloud-status-card">
           <span>Cloud backend</span><strong>${firebaseStatus}</strong><p>Firebase is used when the project permits it; MQTT/local sync remains available.</p>
@@ -2566,8 +2638,47 @@ function passagePickerHtml() {
       </div>
     </section>`;
 }
+function homeLibraryQuickNavHtml() {
+  const items = [
+    ['shortcuts', 'Shortcuts'],
+    ['notes', 'Prayer note'],
+    ['recent', 'Recent'],
+  ];
+  return `<nav class="home-quick-nav" aria-label="Home library sections">
+    ${items.map(([id, label]) => `<button type="button" class="${state.homeLibrary === id ? 'active' : ''}" data-home-library="${id}"><span>${label}</span><b>‹ ›</b></button>`).join('')}
+  </nav>`;
+}
+function homeLibraryBrowserHtml() {
+  return `<section class="home-library-browser" aria-label="Operator libraries">
+    <div class="home-library-track" data-home-library-track>
+      <div class="home-library-slide" data-library-pane="shortcuts">${shortcutsSectionHtml()}</div>
+      <div class="home-library-slide" data-library-pane="notes">${notesSectionHtml()}</div>
+      <div class="home-library-slide" data-library-pane="recent">${recentsSectionHtml()}</div>
+    </div>
+  </section>`;
+}
+function scrollHomeLibrary(key, instant = false) {
+  const target = ['shortcuts', 'notes', 'recent'].includes(key) ? key : 'shortcuts';
+  state.homeLibrary = target;
+  document.querySelectorAll('[data-home-library]').forEach(button => {
+    button.classList.toggle('active', button.dataset.homeLibrary === target);
+  });
+  const track = document.querySelector('[data-home-library-track]');
+  const pane = document.querySelector(`[data-library-pane="${target}"]`);
+  if (!track || !pane) return;
+  track.style.height = `${pane.offsetHeight}px`;
+  const left = pane.offsetLeft;
+  if (instant) {
+    const previous = track.style.scrollBehavior;
+    track.style.scrollBehavior = 'auto';
+    track.scrollTo({ left, behavior: 'auto' });
+    track.style.scrollBehavior = previous;
+  } else {
+    track.scrollTo({ left, behavior: 'smooth' });
+  }
+}
 function renderHome() {
-  document.title = 'Bible | English Telugu';
+  document.title = 'verseVIEW 10.0.0 | English Telugu';
   const cards = filteredBooks().map(book => `
     <a class="book-card" href="${bookHref(book.id)}">
       <span class="book-number">${book.id}</span>
@@ -2578,12 +2689,11 @@ function renderHome() {
     <div class="operator-layout">
       <div class="operator-primary">
         ${passagePickerHtml()}
-        ${shortcutsSectionHtml()}
-        ${notesSectionHtml()}
-        ${recentsSectionHtml()}
+        ${homeLibraryBrowserHtml()}
       </div>
       <div class="operator-sidebar">
         ${previewPanelHtml()}
+        ${homeLibraryQuickNavHtml()}
       </div>
     </div>
     <section id="books" class="library-section books-section">
@@ -2598,11 +2708,28 @@ function renderHome() {
     ${shortcutModalHtml()}
     ${noteModalHtml()}`);
   preloadShortcutBooks();
+  const track = document.querySelector('[data-home-library-track]');
+  if (track && !track.dataset.vvScrollBound) {
+    track.dataset.vvScrollBound = 'true';
+    track.addEventListener('scroll', () => {
+      clearTimeout(track.vvScrollTimer);
+      track.vvScrollTimer = setTimeout(() => {
+        const width = Math.max(1, track.clientWidth);
+        const keys = ['shortcuts', 'notes', 'recent'];
+        const index = clamp(Math.round(track.scrollLeft / width), 0, keys.length - 1);
+        state.homeLibrary = keys[index];
+        document.querySelectorAll('[data-home-library]').forEach(button => {
+          button.classList.toggle('active', button.dataset.homeLibrary === state.homeLibrary);
+        });
+      }, 120);
+    }, { passive: true });
+  }
+  requestAnimationFrame(() => scrollHomeLibrary(state.homeLibrary, true));
 }
 async function renderBook(bookId) {
   const meta = bookMeta(bookId);
   if (!meta) throw new Error('Book not found');
-  document.title = `${meta.english} | Bible`;
+  document.title = `${meta.english} | verseVIEW`;
   const selectedChapter = clamp(Number(state.bookBrowse[meta.id]) || 1, 1, meta.chapterCount);
   state.bookBrowse[meta.id] = selectedChapter;
   saveStored('bible-book-browse', state.bookBrowse);
@@ -2701,7 +2828,7 @@ async function renderRead(bookId, chapterNumber) {
   loadingShell(`Opening ${meta.english} ${chapter}…`);
   const book = await loadBook(meta.id);
   const rows = book.chapters[chapter - 1] || [];
-  document.title = `${meta.english} ${chapter} | Bible`;
+  document.title = `${meta.english} ${chapter} | verseVIEW`;
   const options = Array.from({ length: meta.chapterCount }, (_, index) => `<option value="${index + 1}" ${index + 1 === chapter ? 'selected' : ''}>${teluguUi.chapter} ${index + 1}</option>`).join('');
   const verseCards = rows.map(row => {
     const [verse, end] = row;
@@ -2792,7 +2919,7 @@ async function renderVerse(bookId, chapterNumber, verseNumber) {
   const teluguReference = `${meta.telugu} ${chapter}:${displayVerse}`;
   const previous = getVerseTarget(meta.id, chapter, verse, -1);
   const next = getVerseTarget(meta.id, chapter, verse, 1);
-  document.title = `${displayReference} | Bible`;
+  document.title = `${displayReference} | verseVIEW`;
   app.innerHTML = `
     <main class="fullscreen-verse">
       <header class="fullscreen-top">
@@ -2879,7 +3006,7 @@ function makeSnippet(text, query) {
 
 async function renderSearch(encodedQuery) {
   const query = decodeURIComponent(encodedQuery || '').trim();
-  document.title = `Search: ${query} | Bible`;
+  document.title = `Search: ${query} | verseVIEW`;
   if (!query) return renderHome();
   const direct = parseReference(query);
   if (direct) {
@@ -3143,6 +3270,11 @@ function bindEvents() {
       return;
     }
 
+    const homeLibraryButton = event.target.closest('[data-home-library]');
+    if (homeLibraryButton) {
+      scrollHomeLibrary(homeLibraryButton.dataset.homeLibrary);
+      return;
+    }
     const shortcutVerse = event.target.closest('[data-shortcut-verse]');
     if (shortcutVerse) {
       const ref = parseRefKey(shortcutVerse.dataset.ref);
@@ -3211,6 +3343,14 @@ function bindEvents() {
       return;
     }
 
+    const songToggle = event.target.closest('[data-song-toggle]');
+    if (songToggle) {
+      const id = songToggle.dataset.songToggle;
+      if (state.expandedSongs.has(id)) state.expandedSongs.delete(id);
+      else state.expandedSongs.add(id);
+      renderSongs();
+      return;
+    }
     const songPartShow = event.target.closest('[data-song-part-show]');
     if (songPartShow) {
       const [songId, sectionId] = songPartShow.dataset.songPartShow.split('/');
@@ -3668,6 +3808,11 @@ function bindEvents() {
 async function init() {
   applyAppTheme();
   applyReaderScale();
+  const migratedSongs = ensureUniqueSongNumbers(state.songs);
+  if (JSON.stringify(migratedSongs) !== JSON.stringify(state.songs)) {
+    saveSongsLocal(migratedSongs);
+    setTimeout(publishSongs, 900);
+  }
   bindEvents();
   connectSharedDisplay();
   initFirebaseBackend();

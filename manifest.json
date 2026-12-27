@@ -1,12 +1,12 @@
 {
-  "name": "Bible - English Telugu",
-  "short_name": "Bible",
+  "name": "verseVIEW 10.0.0 - English Telugu",
+  "short_name": "verseVIEW",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#ffffff",
-  "description": "Fast English and Telugu Bible reading and projection app.",
+  "theme_color": "#0b2a68",
+  "description": "Fast English and Telugu Bible, songs, photos, and church projection app.",
   "icons": [
     {
       "src": "icon-192.png",
