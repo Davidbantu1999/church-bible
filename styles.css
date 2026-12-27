@@ -3624,3 +3624,550 @@ html[data-app-theme="dark"] .topbar .search-form input::placeholder {
   color: #667085;
   opacity: 1;
 }
+
+/* Static, theme-matched screen-2 previews (no glow/blink). */
+*, *::before, *::after {
+  animation: none !important;
+  transition: none !important;
+}
+.preview-panel::after { display: none !important; }
+.preview-theme-classic {
+  --preview-bg: linear-gradient(180deg,#ffffff,#f2f2f2);
+  --preview-text: #111111;
+  --preview-muted: #666666;
+  --preview-accent: #303030;
+  --preview-box: #ffffff;
+  --preview-soft: #f5f5f5;
+  --preview-button-bg: #303030;
+}
+.preview-theme-xbox {
+  --preview-bg: linear-gradient(145deg,#020704,#10391b);
+  --preview-text: #f4fff6;
+  --preview-muted: #a9d9b2;
+  --preview-accent: #52e36e;
+  --preview-box: #06170c;
+  --preview-soft: rgba(82,227,110,.13);
+  --preview-button-bg: #0f7a28;
+}
+.preview-theme-midnight {
+  --preview-bg: linear-gradient(145deg,#020409,#111c31);
+  --preview-text: #f8fafc;
+  --preview-muted: #9db2ca;
+  --preview-accent: #38bdf8;
+  --preview-box: #070b12;
+  --preview-soft: rgba(56,189,248,.12);
+  --preview-button-bg: #0369a1;
+}
+.preview-theme-royal {
+  --preview-bg: linear-gradient(145deg,#031026,#0b2a68);
+  --preview-text: #ffffff;
+  --preview-muted: #b9cdf4;
+  --preview-accent: #4da3ff;
+  --preview-box: #071536;
+  --preview-soft: rgba(77,163,255,.14);
+  --preview-button-bg: #1d4ed8;
+}
+.preview-theme-violet {
+  --preview-bg: linear-gradient(145deg,#08020c,#351046);
+  --preview-text: #fff7ff;
+  --preview-muted: #d9b7e4;
+  --preview-accent: #d98bff;
+  --preview-box: #16071f;
+  --preview-soft: rgba(217,139,255,.13);
+  --preview-button-bg: #7e22ce;
+}
+.preview-panel {
+  background: var(--preview-bg) !important;
+  color: var(--preview-text) !important;
+  border-color: var(--preview-accent) !important;
+  box-shadow: 0 10px 24px rgba(15,23,42,.12);
+}
+.preview-panel .panel-heading,
+.preview-panel .panel-heading span,
+.preview-panel .preview-reference,
+.preview-panel .preview-text,
+.preview-panel .photo-auto-toggle {
+  color: var(--preview-text) !important;
+}
+.preview-panel .preview-subtext,
+.preview-panel .preview-empty {
+  color: var(--preview-muted) !important;
+}
+.preview-panel .panel-heading span {
+  background: var(--preview-soft);
+  border-color: var(--preview-accent);
+}
+.preview-panel .panel-heading span::before {
+  background: var(--preview-accent);
+  box-shadow: none;
+}
+.preview-box,
+.photo-preview-box {
+  background: var(--preview-box) !important;
+  border-color: var(--preview-accent) !important;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.04);
+}
+.preview-box::before {
+  color: var(--preview-accent);
+  background: var(--preview-soft);
+  border-bottom-color: var(--preview-accent);
+}
+.preview-panel .icon-text-button,
+.preview-panel .button.secondary-light {
+  border-color: var(--preview-accent) !important;
+  background: var(--preview-soft) !important;
+  color: var(--preview-text) !important;
+}
+.preview-panel .button.compact-primary {
+  background: var(--preview-button-bg) !important;
+  border-color: var(--preview-accent) !important;
+  color: #fff !important;
+  box-shadow: none;
+}
+
+/* Compact professional royal shortcut cards. */
+.shortcut-grid {
+  grid-template-columns: repeat(auto-fill,minmax(246px,1fr));
+  gap: 10px;
+}
+.shortcut-card {
+  min-height: 0;
+  padding: 9px;
+  gap: 8px;
+  border-radius: 14px;
+  background: linear-gradient(180deg,var(--app-card,#fff),color-mix(in srgb,var(--royal-accent) 5%,var(--app-card-soft,#f8fafc)));
+  border: 1px solid var(--app-line,#d7dee8);
+  box-shadow: 0 7px 18px rgba(15,23,42,.065);
+}
+.shortcut-card::before { display: none; }
+.shortcut-card-head {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-top: 0;
+}
+.shortcut-main {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.shortcut-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--app-heading,#111);
+  font-size: clamp(.78rem,1.4vw,.92rem);
+  line-height: 1.2;
+  letter-spacing: -.015em;
+}
+.shortcut-main span {
+  width: fit-content;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--royal-accent);
+  color: #fff;
+  font-size: .61rem;
+  font-weight: 950;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.shortcut-actions {
+  display: flex;
+  gap: 5px;
+}
+.shortcut-actions button,
+.shortcut-show-all,
+.library-section .section-head .button {
+  min-height: 34px;
+  border-radius: 9px;
+  font-size: .72rem;
+  font-weight: 950;
+}
+.shortcut-actions button {
+  min-width: 53px;
+  padding: 0 8px;
+  border: 1px solid var(--app-line,#d5dce6);
+  background: var(--app-input,#fff);
+  color: var(--app-text,#111);
+}
+.shortcut-actions button:hover {
+  border-color: var(--royal-accent);
+  color: var(--royal-accent);
+}
+.shortcut-verse-list {
+  grid-template-columns: 1fr;
+  gap: 7px;
+  max-height: 146px;
+}
+.shortcut-verse-box {
+  overflow: hidden;
+  min-height: 0;
+  padding: 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 0;
+  border: 1px solid color-mix(in srgb,var(--royal-accent) 58%,var(--app-line,#d5dce6));
+  border-radius: 11px;
+  background: var(--app-input,#fff);
+  text-align: left;
+  box-shadow: 0 3px 9px rgba(15,23,42,.055);
+}
+.shortcut-verse-head {
+  display: block;
+  padding: 5px 8px;
+  background: linear-gradient(135deg,color-mix(in srgb,var(--royal-accent) 82%,#000),var(--royal-accent));
+  color: #fff;
+  font-size: .68rem;
+  font-weight: 950;
+  line-height: 1.15;
+  letter-spacing: .025em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shortcut-verse-copy {
+  display: grid;
+  gap: 3px;
+  padding: 7px 8px;
+  min-width: 0;
+}
+.shortcut-verse-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.32;
+}
+.shortcut-verse-text.te {
+  color: var(--app-heading,#111);
+  font-size: .74rem;
+  font-weight: 780;
+  -webkit-line-clamp: 2;
+}
+.shortcut-verse-text.en {
+  color: var(--app-muted,#666);
+  font-size: .66rem;
+  font-weight: 650;
+  -webkit-line-clamp: 2;
+}
+.shortcut-verse-loading {
+  color: var(--app-muted,#666);
+  font-size: .68rem;
+}
+.shortcut-verse-box:hover {
+  border-color: var(--royal-accent);
+  background: color-mix(in srgb,var(--royal-accent) 5%,var(--app-input,#fff));
+  color: var(--app-text,#111);
+  transform: none;
+}
+.shortcut-show-all {
+  width: 100%;
+  border: 1px solid var(--royal-accent);
+  background: var(--royal-accent);
+  color: #fff;
+  cursor: pointer;
+  letter-spacing: .02em;
+}
+@media (max-width: 700px) {
+  .shortcut-grid { grid-template-columns: 1fr; gap: 8px; }
+  .shortcut-card { padding: 8px; border-radius: 12px; }
+  .shortcut-actions button { min-width: 48px; min-height: 31px; font-size: .68rem; }
+  .shortcut-verse-list { max-height: 132px; }
+  .shortcut-verse-text.te { font-size: .7rem; }
+  .shortcut-verse-text.en { font-size: .62rem; }
+}
+
+/* Fast singing-team song controls: digit picker, clickable lyric rows, and import format modal. */
+.song-number-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 12px;
+  padding: 8px;
+  border: 1px solid var(--app-line,#d7dee8);
+  border-radius: 13px;
+  background: color-mix(in srgb,var(--royal-accent) 5%,var(--app-card,#fff));
+}
+.song-number-picker > span {
+  color: var(--app-heading,#111);
+  font-size: .72rem;
+  font-weight: 950;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.song-number-picker > div {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+}
+.song-number-picker select {
+  width: 43px;
+  min-width: 43px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 5px;
+  border: 1px solid var(--royal-accent);
+  border-radius: 10px;
+  background: var(--app-input,#fff);
+  color: var(--app-text,#111);
+  text-align: center;
+  font-weight: 950;
+  appearance: none;
+}
+button.song-part-row {
+  width: 100%;
+  border: 1px solid var(--app-line,#d8e0ea);
+  border-left: 4px solid var(--royal-accent-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: var(--app-text,#111);
+}
+button.song-part-row:hover {
+  border-color: var(--royal-accent);
+  background: color-mix(in srgb,var(--royal-accent) 6%,var(--app-card,#fff));
+}
+.song-part-row > div { min-width: 0; }
+.favorites-filter-button {
+  border-color: rgba(212,175,55,.55) !important;
+  color: #9a6700 !important;
+  background: rgba(212,175,55,.12) !important;
+}
+html[data-app-theme="dark"] .favorites-filter-button { color: #f7d774 !important; }
+.song-import-modal {
+  max-width: 650px;
+}
+.song-import-format {
+  width: 100%;
+  min-height: 250px;
+  resize: vertical;
+  border: 1px solid var(--app-line,#d7dee8);
+  border-radius: 13px;
+  padding: 12px;
+  background: var(--app-input,#fff);
+  color: var(--app-text,#111);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .78rem;
+  line-height: 1.5;
+}
+.song-import-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 1fr;
+}
+.song-import-actions button {
+  min-height: 42px;
+  white-space: normal;
+}
+.song-split-helper {
+  position: relative;
+  z-index: 4;
+  margin-top: 2px;
+  box-shadow: 0 8px 20px rgba(16,124,16,.16);
+}
+@media (max-width: 700px) {
+  .song-number-picker {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+    padding: 7px;
+  }
+  .song-number-picker select {
+    width: 36px;
+    min-width: 36px;
+    height: 34px;
+    min-height: 34px;
+    border-radius: 8px;
+    font-size: .82rem;
+  }
+  button.song-part-row { padding: 8px; }
+  .song-import-actions { grid-template-columns: 1fr; }
+  .song-import-format { min-height: 190px; font-size: .7rem; }
+  .song-split-helper {
+    padding: 8px;
+    gap: 6px;
+    border-radius: 12px;
+  }
+  .song-split-helper strong { width: 100%; font-size: .78rem; }
+  .song-split-helper div {
+    display: grid;
+    grid-template-columns: repeat(3,1fr);
+    width: 100%;
+  }
+  .song-split-helper button {
+    min-height: 34px;
+    padding-inline: 6px;
+    font-size: .72rem;
+  }
+}
+
+/* Final compact royal UI consistency and dark-control contrast. */
+.section-title h2,
+.book-browser-head h1,
+.panel-heading span {
+  border: 0 !important;
+  color: #fff !important;
+  background: linear-gradient(135deg,color-mix(in srgb,var(--royal-accent) 88%,#000) 0%,var(--royal-accent) 58%,color-mix(in srgb,var(--royal-accent-2) 72%,var(--royal-accent)) 100%) !important;
+  box-shadow: inset 3px 0 0 var(--royal-accent-2), 0 4px 10px rgba(0,0,0,.18);
+}
+html[data-app-theme="classic"] .section-title h2,
+html[data-app-theme="classic"] .book-browser-head h1,
+html[data-app-theme="classic"] .panel-heading span {
+  color: #fff !important;
+  text-shadow: 0 1px 2px rgba(0,0,0,.35);
+}
+.section-actions button,
+.photo-actions button,
+.note-actions button,
+.shortcut-actions button,
+.song-dropdown-footer button,
+.preview-actions button,
+.song-search-row button {
+  min-height: 38px;
+  padding: 0 13px;
+  border-radius: 10px;
+  font-size: .76rem;
+  font-weight: 900;
+}
+.songs-panel .section-head {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 9px;
+}
+.songs-panel .section-actions {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  width: 100%;
+  gap: 7px;
+}
+.songs-panel .section-actions button {
+  width: 100%;
+  min-height: 38px;
+  justify-content: center;
+  white-space: nowrap;
+}
+.song-favorite-button,
+.song-show-button,
+.song-dropdown-toggle {
+  min-width: 38px;
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  font-size: .9rem;
+}
+.song-favorite-button {
+  color: #b77900 !important;
+  background: rgba(212,175,55,.16) !important;
+  border-color: rgba(212,175,55,.65) !important;
+}
+.song-favorite-button.active {
+  color: #1c1500 !important;
+  background: linear-gradient(135deg,#ffe58a,#d4af37) !important;
+  border-color: #f6d56b !important;
+  box-shadow: 0 0 0 1px rgba(212,175,55,.28), 0 4px 12px rgba(212,175,55,.22);
+}
+.song-dropdown-toggle {
+  color: var(--app-heading,#111) !important;
+  background: color-mix(in srgb,var(--royal-accent) 9%,var(--app-input,#fff)) !important;
+  border-color: color-mix(in srgb,var(--royal-accent) 55%,var(--app-line,#d7dee8)) !important;
+}
+.song-dropdown-toggle svg {
+  stroke: currentColor;
+  stroke-width: 3;
+}
+html[data-app-theme]:not([data-app-theme="classic"]):not([data-app-theme="navy"]) .song-dropdown-toggle {
+  color: #fff !important;
+  background: color-mix(in srgb,var(--royal-accent) 28%,#000) !important;
+  border-color: var(--royal-accent-2) !important;
+}
+html[data-app-theme]:not([data-app-theme="classic"]):not([data-app-theme="navy"]) .song-favorite-button.active {
+  color: #111 !important;
+}
+@media (max-width: 700px) {
+  .section-actions button,
+  .photo-actions button,
+  .note-actions button,
+  .shortcut-actions button,
+  .song-dropdown-footer button,
+  .preview-actions button,
+  .song-search-row button {
+    min-height: 34px;
+    padding: 0 9px;
+    font-size: .68rem;
+    border-radius: 8px;
+  }
+  .songs-panel .section-actions { gap: 5px; }
+  .song-favorite-button,
+  .song-show-button,
+  .song-dropdown-toggle {
+    min-width: 34px;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+}
+
+/* Override the original tiny reference-pill styling inside expanded shortcut verse cards. */
+.shortcut-verse-box span.shortcut-verse-head,
+.shortcut-verse-box:hover span.shortcut-verse-head {
+  display: block;
+  padding: 5px 8px;
+  border-radius: 0;
+  background: linear-gradient(135deg,color-mix(in srgb,var(--royal-accent) 82%,#000),var(--royal-accent)) !important;
+  color: #fff !important;
+  font-size: .68rem;
+  font-weight: 950;
+  line-height: 1.15;
+  letter-spacing: .025em;
+  text-transform: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  justify-self: stretch;
+}
+.shortcut-verse-box span.shortcut-verse-copy,
+.shortcut-verse-box:hover span.shortcut-verse-copy {
+  display: grid;
+  gap: 3px;
+  padding: 7px 8px;
+  border-radius: 0;
+  background: transparent !important;
+  color: var(--app-text,#111) !important;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  justify-self: stretch;
+}
+.shortcut-verse-box span.shortcut-verse-head,
+.shortcut-verse-box:hover span.shortcut-verse-head {
+  display: flex;
+  align-items: center;
+  min-height: 27px;
+  padding: 0 8px;
+  line-height: 1;
+}
+
+/* Preview headings belong to the selected screen-2 theme, not the operator accent heading. */
+.preview-panel .panel-heading span {
+  color: var(--preview-text) !important;
+  background: var(--preview-soft) !important;
+  border: 1px solid var(--preview-accent) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+.home-quick-nav button {
+  grid-template-columns: auto minmax(0,1fr) auto;
+  padding: 0 10px;
+}
+.home-quick-nav button i {
+  color: var(--app-muted,#667085);
+  font-style: normal;
+  font-size: .95rem;
+  font-weight: 950;
+}
+.home-quick-nav button.active i,
+.home-quick-nav button:hover i { color: rgba(255,255,255,.82); }

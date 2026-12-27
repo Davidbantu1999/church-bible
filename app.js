@@ -20,6 +20,9 @@ const state = {
   songModal: null,
   songs: loadStored('bible-songs', []),
   songSearch: '',
+  songDigitSearch: [],
+  songFavoritesOnly: false,
+  songImportOpen: false,
   expandedSongs: new Set(),
   homeLibrary: 'shortcuts',
   songCaret: null,
@@ -536,7 +539,7 @@ function publishPhotos(changedPhotos = []) {
 }
 function normalizeChurchSettings(value = state.church) {
   const themes = ['classic', 'xbox', 'midnight', 'royal', 'violet'];
-  const appThemes = ['navy', 'classic', 'dark'];
+  const appThemes = ['navy', 'classic', 'dark', 'midnight', 'royal', 'violet'];
   return {
     churchName: String(value?.churchName || '').trim().slice(0, 90),
     logo: String(value?.logo || ''),
@@ -1072,7 +1075,7 @@ function previewPanelHtml() {
         <button class="icon-text-button" type="button" data-action="display-next" aria-label="Next verse">Next ›</button>
       </div>`;
   return `
-    <aside class="preview-panel" data-preview-panel>
+    <aside class="preview-panel preview-theme-${escapeAttr(normalizeChurchSettings().theme)}" data-preview-panel>
       <div class="panel-heading"><span>${escapeHtml(title)}</span></div>
       <div class="preview-box">${body}</div>
       ${verseControls}
@@ -1181,7 +1184,6 @@ function pageShell(content, searchValue = '') {
       <div class="topbar-main">
         <div class="top-left">
           <button class="hamburger ${state.menuOpen ? 'active' : ''}" type="button" data-action="menu-toggle" aria-label="Open menu" aria-expanded="${state.menuOpen ? 'true' : 'false'}"><span></span><span></span><span></span></button>
-          <a class="brand" href="#/" aria-label="Home"><span class="brand-icon">✝</span></a>
         </div>
         <div class="church-header-title" title="${escapeAttr(churchName)}"><strong>${escapeHtml(churchName)}</strong></div>
         <div class="top-actions">
@@ -1394,7 +1396,7 @@ function updateShortcutVerseTexts() {
   document.querySelectorAll('.shortcut-verse-box[data-ref]').forEach(button => {
     const ref = parseRefKey(button.dataset.ref);
     if (!ref || !state.bookData.has(Number(ref.book))) return;
-    button.innerHTML = `<strong>${escapeHtml(formatRef(ref))}</strong>${shortcutVerseTextHtml(ref)}`;
+    button.innerHTML = `<span class="shortcut-verse-head">${escapeHtml(formatRef(ref))}</span><span class="shortcut-verse-copy">${shortcutVerseTextHtml(ref)}</span>`;
   });
 }
 function preloadShortcutBooks() {
@@ -1410,28 +1412,29 @@ function shortcutsSectionHtml() {
     const refs = normalizeRefs(shortcut.refs || []);
     const verseButtons = refs.map(ref => `
       <button class="shortcut-verse-box" type="button" data-shortcut-verse="${escapeAttr(shortcut.id)}" data-ref="${escapeAttr(refKey(ref))}" title="Project ${escapeAttr(formatRef(ref))}">
-        <strong>${escapeHtml(formatRef(ref))}</strong>
-        ${shortcutVerseTextHtml(ref)}
+        <span class="shortcut-verse-head">${escapeHtml(formatRef(ref))}</span>
+        <span class="shortcut-verse-copy">${shortcutVerseTextHtml(ref)}</span>
       </button>`).join('');
     return `
     <article class="shortcut-card">
       <div class="shortcut-card-head">
-        <button class="shortcut-main" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}" title="Project all verses in this shortcut">
+        <div class="shortcut-main" title="${escapeAttr(shortcut.label || shortcutReferenceText(shortcut))}">
           <strong>${escapeHtml(shortcut.label || shortcutReferenceText(shortcut))}</strong>
           <span>${refs.length} verse${refs.length === 1 ? '' : 's'}</span>
-        </button>
+        </div>
         <div class="shortcut-actions">
           <button type="button" data-shortcut-edit="${escapeAttr(shortcut.id)}" aria-label="Edit ${escapeAttr(shortcut.label || 'shortcut')}">Edit</button>
           <button type="button" data-shortcut-delete="${escapeAttr(shortcut.id)}" aria-label="Delete ${escapeAttr(shortcut.label || 'shortcut')}">Delete</button>
         </div>
       </div>
       <div class="shortcut-verse-list">${verseButtons}</div>
+      ${refs.length > 1 ? `<button class="shortcut-show-all" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}">Show all verses</button>` : ''}
     </article>`;
   }).join('');
   return `
     <section class="library-section compact-section" id="shortcuts">
       <div class="section-head slim">
-        <div class="section-title"><h2>Shortcuts</h2><p>Tap a verse card to project it, or the title for all verses.</p></div>
+        <div class="section-title"><h2>Shortcuts</h2><p>Tap a verse box for one verse, or Show all verses for the full shortcut.</p></div>
         <button class="button compact-primary" type="button" data-action="shortcut-add">+ Add</button>
       </div>
       <div class="shortcut-grid">${cards || '<div class="empty-state small-empty">No shortcuts yet. Add the verses your church uses often.</div>'}</div>
@@ -1685,9 +1688,31 @@ function songCategory(song) {
 function songSearchText(song) {
   return `${songNumberValue(song.number) || ''} ${song.title || ''} ${(song.sections || []).map(section => `${section.label || ''} ${section.lyrics || ''}`).join(' ')}`.toLocaleLowerCase();
 }
+function songDigitCount() {
+  return Math.max(1, ...state.songs.map(song => String(songNumberValue(song.number) || '').length));
+}
+function normalizedSongDigitSearch() {
+  const count = songDigitCount();
+  const digits = Array.isArray(state.songDigitSearch) ? state.songDigitSearch.slice(0, count) : [];
+  while (digits.length < count) digits.push('');
+  state.songDigitSearch = digits;
+  return digits;
+}
+function songMatchesDigitSearch(song) {
+  const selected = normalizedSongDigitSearch();
+  if (!selected.some(Boolean)) return true;
+  const numberDigits = String(songNumberValue(song.number) || 0).padStart(selected.length, '0');
+  return selected.every((digit, index) => !digit || numberDigits[index] === digit);
+}
+function completeDigitSongNumber() {
+  const selected = normalizedSongDigitSearch();
+  return selected.length && selected.every(Boolean) ? Number(selected.join('')) : null;
+}
 function filteredSongs() {
   const query = normalizeSpaces(state.songSearch || '').toLocaleLowerCase();
   return state.songs.slice().sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || (songNumberValue(a.number) || 99999) - (songNumberValue(b.number) || 99999) || String(a.title || '').localeCompare(String(b.title || ''))).filter(song => {
+    if (state.songFavoritesOnly && !song.favorite) return false;
+    if (!songMatchesDigitSearch(song)) return false;
     if (query && !songSearchText(song).includes(query)) return false;
     return true;
   });
@@ -1858,10 +1883,9 @@ function songCardHtml(song) {
   const favorite = Boolean(song.favorite);
   const preview = songLyricsPreview(song, 68) || 'No lyrics yet';
   const partRows = sections.map(section => `
-    <div class="song-part-row">
+    <button class="song-part-row" type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}" title="Show ${escapeAttr(section.label)} on screen 2">
       <div><strong>${escapeHtml(section.label)}</strong><span>${escapeHtml(section.lyrics)}</span></div>
-      <button type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}" aria-label="Show ${escapeAttr(section.label)}">▶</button>
-    </div>`).join('');
+    </button>`).join('');
   return `
     <article class="song-card ${language}-song-card ${expanded ? 'expanded' : ''} ${favorite ? 'favorite' : ''}" data-song-card="${escapeAttr(song.id)}">
       <div class="song-card-head">
@@ -1948,7 +1972,8 @@ async function handleSongImportFile(file) {
       showToast('Imported songs already exist');
       return;
     }
-    saveSongsLocal([...fresh, ...state.songs]);
+    state.songImportOpen = false;
+    saveSongsLocal([...state.songs, ...fresh]);
     publishSongs();
     renderSongs();
     showToast(`${fresh.length} song${fresh.length === 1 ? '' : 's'} imported${skipped ? `, ${skipped} duplicate${skipped === 1 ? '' : 's'} skipped` : ''}`);
@@ -1960,22 +1985,54 @@ function songsResultsHtml() {
   const matching = filteredSongs();
   return `<div class="songs-grid royal-songs-grid">${matching.map(songCardHtml).join('') || '<div class="empty-state small-empty">No matching songs.</div>'}</div>`;
 }
+function songDigitPickerHtml() {
+  const digits = normalizedSongDigitSearch();
+  const selects = digits.map((selected, index) => `
+    <select data-song-digit="${index}" aria-label="Song number digit ${index + 1}">
+      <option value="">•</option>
+      ${Array.from({ length: 10 }, (_, digit) => `<option value="${digit}" ${String(digit) === selected ? 'selected' : ''}>${digit}</option>`).join('')}
+    </select>`).join('');
+  return `<div class="song-number-picker" aria-label="Search by song number"><span>Song number</span><div>${selects}</div></div>`;
+}
+function songImportFormatText() {
+  return JSON.stringify([
+    {
+      number: 1,
+      title: 'Song name',
+      sections: [
+        { label: 'Chorus', lyrics: 'Chorus lyrics here' },
+        { label: 'Verse 1', lyrics: 'Verse lyrics here' },
+      ],
+    },
+  ], null, 2);
+}
+function songImportModalHtml() {
+  if (!state.songImportOpen) return '';
+  return `
+    <div class="modal-backdrop" data-song-import-backdrop>
+      <div class="shortcut-modal song-import-modal" role="dialog" aria-label="Import songs JSON">
+        <div class="modal-head"><h2>Import songs JSON</h2><button type="button" data-action="song-import-close" aria-label="Close">×</button></div>
+        <p class="modal-help">Copy this format, prepare your songs JSON, then upload the file.</p>
+        <textarea class="song-import-format" readonly rows="12" aria-label="Song JSON format">${escapeHtml(songImportFormatText())}</textarea>
+        <div class="modal-actions song-import-actions">
+          <button class="button secondary-light" type="button" data-action="song-import-copy">Copy format</button>
+          <button class="button compact-primary" type="button" data-action="song-import-upload">Upload JSON file</button>
+          <button class="button secondary-light" type="button" data-action="song-import-close">Cancel</button>
+        </div>
+      </div>
+    </div>`;
+}
 function renderSongs() {
   document.title = 'Songs | verseVIEW';
   const previousModalScroll = state.songModal?.open ? (document.querySelector('.modal-backdrop .shortcut-modal')?.scrollTop || 0) : 0;
-  const validRecent = state.recentSongs.map(id => state.songs.find(song => song.id === id)).filter(Boolean).slice(0, 6);
-  const recentHtml = validRecent.length && !normalizeSpaces(state.songSearch || '') ? `
-    <section class="song-browser-strip recently-viewed-strip">
-      <div class="song-strip-title"><h3>RECENTLY VIEWED</h3><span>${validRecent.length}</span></div>
-      <div class="recent-song-row">${validRecent.map(song => `<button type="button" data-song-show="${escapeAttr(song.id)}"><strong>${songNumberValue(song.number) ? `#${songNumberValue(song.number)} ` : ''}${escapeHtml(song.title)}</strong><span>Tap to show</span></button>`).join('')}</div>
-    </section>` : '';
   app.innerHTML = pageShell(`
     <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Songs</span></nav></div>
     <div class="songs-layout upgraded-songs-layout">
       <section class="songs-panel themed-panel songs-library-panel">
         <div class="section-head slim">
-          <div class="section-title"><h2>Songs</h2><p>Numbered lyrics, favorites, and fast screen-2 control for the singing team.</p></div>
+          <div class="section-title"><h2>${state.songFavoritesOnly ? 'Favorite songs' : 'Songs'}</h2><p>Numbered lyrics, favorites, and fast screen-2 control for the singing team.</p></div>
           <div class="section-actions">
+            ${state.songFavoritesOnly ? '<button class="pill-control small-pill" type="button" data-action="song-favorites-back">← Back</button>' : '<button class="pill-control small-pill favorites-filter-button" type="button" data-action="song-favorites-open">★ Favorites</button>'}
             <button class="pill-control small-pill" type="button" data-action="song-import">Import JSON</button>
             <button class="button compact-primary" type="button" data-action="song-add">+ Add song</button>
           </div>
@@ -1986,12 +2043,13 @@ function renderSongs() {
           <input type="search" data-song-search value="${escapeAttr(state.songSearch)}" placeholder="Search song number, name, or lyrics" autocomplete="off" enterkeyhint="search">
           <button type="button" data-action="song-search-go">Search</button>
         </div>
-        ${recentHtml}
+        ${songDigitPickerHtml()}
         <div data-song-results>${songsResultsHtml()}</div>
       </section>
       <div class="songs-sidebar">${previewPanelHtml()}</div>
     </div>
-    ${songModalHtml()}`);
+    ${songModalHtml()}
+    ${songImportModalHtml()}`);
   if (previousModalScroll) {
     const modal = document.querySelector('.modal-backdrop .shortcut-modal');
     if (modal) modal.scrollTop = previousModalScroll;
@@ -2153,7 +2211,7 @@ function photoPreviewPanelHtml() {
   const count = state.photos.length;
   const image = photo ? `<img src="${escapeAttr(photoSrc(photo))}" alt="${escapeAttr(photo.name || 'Photo')}">` : '<div class="photo-preview-empty">No photo selected.</div>';
   return `
-    <aside class="preview-panel photo-preview-panel" data-preview-panel>
+    <aside class="preview-panel photo-preview-panel preview-theme-${escapeAttr(normalizeChurchSettings().theme)}" data-preview-panel>
       <div class="panel-heading"><span>Photo preview</span><small>${count ? `${clampPhotoIndex() + 1}/${count}` : '0'}</small></div>
       <div class="photo-preview-box">${image}</div>
       <div class="preview-actions">
@@ -2448,6 +2506,9 @@ function appThemes() {
     { id: 'navy', name: 'Midnight Navy', description: 'Modern blue accents', colors: ['#f4f7fb', '#0b2a68', '#ffffff'] },
     { id: 'dark', name: 'Royal Black', description: 'Xbox green glow', colors: ['#000000', '#107c10', '#9bf00b'] },
     { id: 'classic', name: 'Classic White', description: 'Black and white', colors: ['#ffffff', '#111111', '#e5e5e5'] },
+    { id: 'midnight', name: 'Midnight Sky', description: 'Dark blue stage', colors: ['#070b12', '#38bdf8', '#f8fafc'] },
+    { id: 'royal', name: 'Royal Blue', description: 'Deep blue auditorium', colors: ['#071536', '#4da3ff', '#ffffff'] },
+    { id: 'violet', name: 'Worship Violet', description: 'Purple royal stage', colors: ['#16071f', '#d98bff', '#fff7ff'] },
   ];
 }
 function projectionThemes() {
@@ -2545,7 +2606,6 @@ async function renderSettings() {
           <span>Cloud backend</span><strong>${firebaseStatus}</strong><p>Firebase is used when the project permits it; MQTT/local sync remains available.</p>
         </article>
       </div>
-      <div class="settings-note">Storage is device/browser specific. Songs, shortcuts, notes, and recents synchronize online, but each device also keeps its own local copy.</div>
     </section>`);
 }
 
@@ -2637,7 +2697,7 @@ function homeLibraryQuickNavHtml() {
     ['recent', 'Recent'],
   ];
   return `<nav class="home-quick-nav" aria-label="Home library sections">
-    ${items.map(([id, label]) => `<button type="button" class="${state.homeLibrary === id ? 'active' : ''}" data-home-library="${id}"><span>${label}</span><b>‹ ›</b></button>`).join('')}
+    ${items.map(([id, label]) => `<button type="button" class="${state.homeLibrary === id ? 'active' : ''}" data-home-library="${id}"><i>‹</i><span>${label}</span><i>›</i></button>`).join('')}
   </nav>`;
 }
 function homeLibraryBrowserHtml() {
@@ -3160,7 +3220,12 @@ function handleShortcutSubmit(form) {
 
 function updateSongSplitHelper() {
   const helper = document.querySelector('[data-song-split-helper]');
-  if (helper) helper.hidden = !(state.songModal && state.songCaret);
+  if (!helper) return;
+  const show = Boolean(state.songModal && state.songCaret);
+  helper.hidden = !show;
+  if (!show) return;
+  const anchor = document.querySelector('[data-song-form] .song-number-title-row');
+  if (anchor && anchor.nextElementSibling !== helper) anchor.insertAdjacentElement('afterend', helper);
 }
 function captureSongCaret(target = document.activeElement) {
   if (!target || !target.matches?.('[data-song-form] textarea[name="partLyrics"]')) return;
@@ -3174,7 +3239,10 @@ function captureSongCaret(target = document.activeElement) {
 function scrollToSongSearchMatch() {
   const matching = filteredSongs();
   const numericQuery = normalizeSpaces(state.songSearch || '').replace(/^#/, '');
-  const exactNumber = /^\d+$/.test(numericQuery) ? matching.find(song => String(songNumberValue(song.number)) === String(Number(numericQuery))) : null;
+  const digitNumber = completeDigitSongNumber();
+  const exactNumber = digitNumber != null
+    ? matching.find(song => songNumberValue(song.number) === digitNumber)
+    : /^\d+$/.test(numericQuery) ? matching.find(song => String(songNumberValue(song.number)) === String(Number(numericQuery))) : null;
   const first = exactNumber || matching[0];
   if (!first) {
     showToast('No matching song found');
@@ -3185,7 +3253,7 @@ function scrollToSongSearchMatch() {
   setTimeout(() => {
     const card = document.querySelector(`[data-song-card="${CSS.escape(first.id)}"]`);
     if (!card) return;
-    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.scrollIntoView({ block: 'center' });
     card.classList.add('song-search-highlight');
     setTimeout(() => card.classList.remove('song-search-highlight'), 1800);
   }, 80);
@@ -3240,6 +3308,11 @@ function bindEvents() {
       renderSongs();
       return;
     }
+    if (event.target.matches('[data-song-import-backdrop]')) {
+      state.songImportOpen = false;
+      renderSongs();
+      return;
+    }
 
     const bookScrollVerse = event.target.closest('[data-book-scroll-verse]');
     if (bookScrollVerse) {
@@ -3274,7 +3347,7 @@ function bindEvents() {
       state.picker = { ...normalizePicker(), chapter: Number(pickerChapter.dataset.pickerChapter), verse: 1 };
       savePicker();
       renderHome();
-      if (window.innerWidth <= 920) setTimeout(() => document.querySelector('.passage-panel .verse-numbers')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+      setTimeout(() => document.querySelector('.passage-panel .verse-numbers')?.scrollIntoView({ block: 'center' }), 70);
       return;
     }
     const pickerVerse = event.target.closest('[data-picker-verse]');
@@ -3590,7 +3663,30 @@ function bindEvents() {
     else if (type === 'shortcut-add') openShortcutEditor();
     else if (type === 'note-add') openNoteEditor();
     else if (type === 'song-add') openSongEditor();
-    else if (type === 'song-import') document.querySelector('[data-song-import-input]')?.click();
+    else if (type === 'song-import') {
+      state.songImportOpen = true;
+      renderSongs();
+    }
+    else if (type === 'song-import-close') {
+      state.songImportOpen = false;
+      renderSongs();
+    }
+    else if (type === 'song-import-upload') document.querySelector('[data-song-import-input]')?.click();
+    else if (type === 'song-import-copy') {
+      navigator.clipboard?.writeText(songImportFormatText()).then(() => showToast('Song JSON format copied')).catch(() => showToast('Could not copy format'));
+    }
+    else if (type === 'song-favorites-open') {
+      state.songFavoritesOnly = true;
+      state.songSearch = '';
+      state.songDigitSearch = [];
+      renderSongs();
+    }
+    else if (type === 'song-favorites-back') {
+      state.songFavoritesOnly = false;
+      state.songSearch = '';
+      state.songDigitSearch = [];
+      renderSongs();
+    }
     else if (type === 'song-search-go') scrollToSongSearchMatch();
     else if (type === 'photo-add') document.querySelector('[data-photo-input]')?.click();
     else if (type === 'logo-upload') document.querySelector('[data-church-logo-input]')?.click();
@@ -3699,6 +3795,16 @@ function bindEvents() {
   });
 
   document.addEventListener('change', event => {
+    const songDigit = event.target.closest('select[data-song-digit]');
+    if (songDigit) {
+      const digits = normalizedSongDigitSearch();
+      digits[Number(songDigit.dataset.songDigit)] = songDigit.value;
+      state.songDigitSearch = digits;
+      const results = document.querySelector('[data-song-results]');
+      if (results) results.innerHTML = songsResultsHtml();
+      if (completeDigitSongNumber() != null) setTimeout(scrollToSongSearchMatch, 60);
+      return;
+    }
     const songImportInput = event.target.closest('[data-song-import-input]');
     if (songImportInput) {
       handleSongImportFile(songImportInput.files?.[0]);
@@ -3755,6 +3861,7 @@ function bindEvents() {
       savePicker();
       loadBook(state.picker.book).catch(() => {});
       renderHome();
+      setTimeout(() => document.querySelector('.passage-panel .chapter-numbers')?.scrollIntoView({ block: 'center' }), 70);
       return;
     }
     const shortcutBook = event.target.closest('[data-shortcut-picker-book]');
