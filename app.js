@@ -549,7 +549,7 @@ function applyAppTheme() {
   document.documentElement.dataset.appTheme = appTheme;
   const darkMode = appTheme === 'dark';
   document.querySelectorAll('[data-action="app-dark-toggle"]').forEach(button => {
-    button.textContent = darkMode ? 'Light' : 'Dark';
+    button.textContent = darkMode ? 'Switch to Light' : 'Switch to Dark';
     button.setAttribute('aria-pressed', darkMode ? 'true' : 'false');
     button.title = `Turn dark mode ${darkMode ? 'off' : 'on'}`;
   });
@@ -1114,9 +1114,16 @@ function displayLink() {
 }
 function goHomeSection(sectionId = null) {
   state.menuOpen = false;
+  const libraryKey = sectionId === 'notes' ? 'notes' : sectionId === 'shortcuts' ? 'shortcuts' : null;
+  if (libraryKey) state.homeLibrary = libraryKey;
   if (parseHash().name !== 'home') location.hash = '#/';
   else renderHome();
-  if (sectionId) setTimeout(() => document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+  if (libraryKey) {
+    setTimeout(() => {
+      scrollHomeLibrary(libraryKey);
+      document.querySelector('.home-library-browser')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, parseHash().name === 'home' ? 90 : 260);
+  }
 }
 function menuHtml() {
   return `
@@ -1169,20 +1176,15 @@ function updateSearchSuggestions(input) {
 
 function pageShell(content, searchValue = '') {
   const churchName = normalizeChurchSettings().churchName || 'Church';
-  const darkMode = normalizeChurchSettings().appTheme === 'dark';
   return `
     <header class="topbar">
       <div class="topbar-main">
         <div class="top-left">
           <button class="hamburger ${state.menuOpen ? 'active' : ''}" type="button" data-action="menu-toggle" aria-label="Open menu" aria-expanded="${state.menuOpen ? 'true' : 'false'}"><span></span><span></span><span></span></button>
-          <a class="brand" href="#/" aria-label="verseVIEW home">
-            <span class="brand-icon">✝</span>
-            <span class="brand-text"><span>verseVIEW</span><small>${APP_VERSION} • English • తెలుగు</small></span>
-          </a>
+          <a class="brand" href="#/" aria-label="Home"><span class="brand-icon">✝</span></a>
         </div>
-        <div class="church-header-title" title="${escapeAttr(churchName)}"><small>Church</small><strong>${escapeHtml(churchName)}</strong></div>
+        <div class="church-header-title" title="${escapeAttr(churchName)}"><strong>${escapeHtml(churchName)}</strong></div>
         <div class="top-actions">
-          <button class="pill-control theme-toggle" type="button" data-action="app-dark-toggle" aria-pressed="${darkMode ? 'true' : 'false'}" title="Turn dark mode ${darkMode ? 'off' : 'on'}">${darkMode ? 'Light' : 'Dark'}</button>
           <button class="pill-control hide-small" type="button" data-action="font-reset" title="Reset reading size">Aa</button>
         </div>
       </div>
@@ -1196,7 +1198,7 @@ function pageShell(content, searchValue = '') {
     </header>
     ${menuHtml()}
     <main class="page">${content}
-      <p class="footer-note"><strong class="software-credit">Created by BDMsoftware.</strong> English text: King James Version (public domain). Telugu text: <a href="http://www.freebiblesindia.in" target="_blank" rel="noopener">Free Bibles India</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. <a href="https://app.devin.ai/sessions/b6e9ba4ebc744537a47951d02ff63abe">Request changes</a></p>
+      <p class="footer-note"><strong class="software-credit">Created by BDMsoftware.</strong> English text: King James Version (public domain). Telugu text: Telugu Old Version (BSI). <a href="https://app.devin.ai/sessions/b6e9ba4ebc744537a47951d02ff63abe">Request changes</a></p>
     </main>`;
 }
 
@@ -1308,7 +1310,7 @@ function renderDisplayPayload(payload) {
         ${projectionBrandingHtml()}
         <div class="projection-content projection-song-content">
           <article class="projection-item projection-song-item">
-            <div class="projection-item-ref projection-song-title"><strong>${escapeHtml(song.title || 'Song')}</strong><span>${escapeHtml(songCategory(song))}</span></div>
+            <div class="projection-item-ref projection-song-title"><strong>${escapeHtml(song.title || 'Song')}</strong></div>
             ${sectionCards}
           </article>
         </div>
@@ -1681,17 +1683,12 @@ function songCategory(song) {
   return String(song?.category || 'General').trim() || 'General';
 }
 function songSearchText(song) {
-  return `${songNumberValue(song.number) || ''} ${song.title || ''} ${songCategory(song)} ${(song.sections || []).map(section => `${section.label || ''} ${section.lyrics || ''}`).join(' ')}`.toLocaleLowerCase();
+  return `${songNumberValue(song.number) || ''} ${song.title || ''} ${(song.sections || []).map(section => `${section.label || ''} ${section.lyrics || ''}`).join(' ')}`.toLocaleLowerCase();
 }
 function filteredSongs() {
   const query = normalizeSpaces(state.songSearch || '').toLocaleLowerCase();
-  return state.songs.slice().sort((a, b) => (songNumberValue(a.number) || 99999) - (songNumberValue(b.number) || 99999) || String(a.title || '').localeCompare(String(b.title || ''))).filter(song => {
+  return state.songs.slice().sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || (songNumberValue(a.number) || 99999) - (songNumberValue(b.number) || 99999) || String(a.title || '').localeCompare(String(b.title || ''))).filter(song => {
     if (query && !songSearchText(song).includes(query)) return false;
-    if (state.songCategory !== 'all' && songCategory(song) !== state.songCategory) return false;
-    if (state.songLetter !== 'all') {
-      const first = normalizeSpaces(String(song.title || '')).charAt(0).toLocaleUpperCase();
-      if (first !== String(state.songLetter).toLocaleUpperCase()) return false;
-    }
     return true;
   });
 }
@@ -1724,23 +1721,23 @@ function songModalHtml() {
             <input name="title" required value="${escapeAttr(modal.title || '')}" placeholder="Song name" autocomplete="off">
           </label>
         </div>
-        <div class="picker-select-row">
-          <label class="field-label">Language
-            <select name="language">${optionsHtml(['english', 'telugu'], modal.language || 'english', value => value === 'telugu' ? 'Telugu' : 'English')}</select>
-          </label>
-          <label class="field-label">Category
-            <input name="category" value="${escapeAttr(modal.category || '')}" placeholder="Worship, Praise, Christmas" autocomplete="off">
-          </label>
-        </div>
         <div class="song-parts-list" data-song-parts>${parts}</div>
+        <div class="song-split-helper" data-song-split-helper hidden>
+          <strong>Make a separate part here?</strong>
+          <div>
+            <button type="button" data-action="song-quick-part" data-split-here="true" data-part-label="Chorus">Chorus</button>
+            <button type="button" data-action="song-quick-part" data-split-here="true" data-part-label="Verse">Verse</button>
+            <button type="button" data-action="song-quick-part" data-split-here="true" data-part-label="Bridge">Bridge</button>
+          </div>
+        </div>
         <div class="song-quick-part-row" aria-label="Quick add song part">
-          <span>Quick add</span>
+          <span>Add at end</span>
           <button type="button" data-action="song-quick-part" data-part-label="Chorus">+ Chorus</button>
           <button type="button" data-action="song-quick-part" data-part-label="Verse">+ Verse</button>
           <button type="button" data-action="song-quick-part" data-part-label="Bridge">+ Bridge</button>
         </div>
-        <button class="button secondary-light add-passage-button" type="button" data-action="song-add-part">+ Add lyrics part</button>
-        <p class="modal-help">Place the cursor inside lyrics, then tap + Chorus, + Verse, or + Bridge — lyrics split from that point. Save when finished.</p>
+        <button class="button secondary-light add-passage-button" type="button" data-action="song-add-part">+ Add custom part</button>
+        <p class="modal-help">Tap inside the lyrics where the next part should begin, then choose Chorus, Verse, or Bridge in the green split box. Save when finished.</p>
         <div class="modal-actions">
           <button class="button secondary-light" type="button" data-action="song-close">Cancel</button>
           <button class="button compact-primary" type="submit">${modal.id ? 'Save changes' : 'Add song'}</button>
@@ -1751,15 +1748,11 @@ function songModalHtml() {
 function openSongEditor(song = null) {
   state.songModal = song ? {
     ...song,
-    language: songLanguage(song),
-    category: songCategory(song),
     sections: (song.sections || []).map(section => ({ ...section })),
   } : {
     id: null,
     number: nextSongNumber(),
     title: '',
-    language: 'english',
-    category: '',
     sections: [{ id: makeId(), label: 'Chorus', lyrics: '' }],
   };
   renderSongs();
@@ -1770,8 +1763,6 @@ function captureSongModal() {
   if (!form || !state.songModal) return;
   state.songModal.number = form.querySelector('input[name="number"]')?.value || '';
   state.songModal.title = form.querySelector('input[name="title"]')?.value || '';
-  state.songModal.language = form.querySelector('select[name="language"]')?.value || 'english';
-  state.songModal.category = form.querySelector('input[name="category"]')?.value || '';
   state.songModal.sections = [...form.querySelectorAll('[data-song-part]')].map((part, index) => ({
     id: state.songModal.sections?.[index]?.id || makeId(),
     label: part.querySelector('input[name="partLabel"]')?.value || `Part ${index + 1}`,
@@ -1806,8 +1797,6 @@ function sendSongToDisplay(song, sectionId = null) {
       id: song.id || makeId(),
       number: songNumberValue(song.number),
       title: String(song.title || 'Song').trim() || 'Song',
-      language: songLanguage(song),
-      category: songCategory(song),
       sections,
     },
   });
@@ -1820,8 +1809,6 @@ function handleSongSubmit(form) {
   let number = requestedNumber || nextSongNumber(editingId);
   const numberUsed = state.songs.some(song => song.id !== editingId && songNumberValue(song.number) === number);
   const title = String(form.querySelector('input[name="title"]')?.value || '').trim();
-  const language = String(form.querySelector('select[name="language"]')?.value || 'english').trim();
-  const category = String(form.querySelector('input[name="category"]')?.value || '').trim() || 'General';
   const sections = [...form.querySelectorAll('[data-song-part]')].map((part, index) => ({
     id: state.songModal?.sections?.[index]?.id || makeId(),
     label: String(part.querySelector('input[name="partLabel"]')?.value || '').trim() || `Part ${index + 1}`,
@@ -1847,8 +1834,6 @@ function handleSongSubmit(form) {
     id: editingId || makeId(),
     number,
     title,
-    language,
-    category,
     sections,
     updatedAt: Date.now(),
   };
@@ -1870,30 +1855,34 @@ function songCardHtml(song) {
   const language = songLanguage(song);
   const number = songNumberValue(song.number);
   const expanded = state.expandedSongs.has(song.id);
+  const favorite = Boolean(song.favorite);
   const preview = songLyricsPreview(song, 68) || 'No lyrics yet';
   const partRows = sections.map(section => `
     <div class="song-part-row">
       <div><strong>${escapeHtml(section.label)}</strong><span>${escapeHtml(section.lyrics)}</span></div>
-      <button type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}">Show</button>
+      <button type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}" aria-label="Show ${escapeAttr(section.label)}">▶</button>
     </div>`).join('');
   return `
-    <article class="song-card ${language}-song-card ${expanded ? 'expanded' : ''}">
+    <article class="song-card ${language}-song-card ${expanded ? 'expanded' : ''} ${favorite ? 'favorite' : ''}" data-song-card="${escapeAttr(song.id)}">
       <div class="song-card-head">
         <div class="song-title-block">
           <span class="song-number-badge">${number ? `#${number}` : '#—'}</span>
-          <div class="song-title-copy"><h3>${escapeHtml(song.title || 'Song')}</h3><p>${escapeHtml(songCategory(song))} • ${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p></div>
+          <div class="song-title-copy"><h3>${escapeHtml(song.title || 'Song')}</h3><p>${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p></div>
         </div>
         <div class="song-head-actions">
-          <button class="song-show-button" type="button" data-song-show="${escapeAttr(song.id)}">Show</button>
-          <button class="song-dropdown-toggle" type="button" data-song-toggle="${escapeAttr(song.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${expanded ? 'Close lyrics' : 'Open lyrics'}"><span>Lyrics</span><b>${expanded ? '▴' : '▾'}</b></button>
+          <button class="song-favorite-button ${favorite ? 'active' : ''}" type="button" data-song-favorite="${escapeAttr(song.id)}" aria-pressed="${favorite ? 'true' : 'false'}" aria-label="${favorite ? 'Remove favorite' : 'Mark favorite'}">${favorite ? '★' : '☆'}</button>
+          <button class="song-show-button song-show-icon" type="button" data-song-show="${escapeAttr(song.id)}" aria-label="Show song on screen 2">▶</button>
+          <button class="song-dropdown-toggle" type="button" data-song-toggle="${escapeAttr(song.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${expanded ? 'Close lyrics' : 'Open lyrics'}"><b>${expanded ? '▴' : '▾'}</b></button>
         </div>
       </div>
       <p class="song-lyric-snippet">${escapeHtml(preview)}</p>
-      <div class="song-lyrics-dropdown ${expanded ? 'open' : ''}"><div class="song-lyrics-dropdown-inner">${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}</div></div>
-      <div class="song-actions">
-        <button type="button" data-song-edit="${escapeAttr(song.id)}">Edit parts</button>
-        <button type="button" data-song-delete="${escapeAttr(song.id)}">Delete</button>
-      </div>
+      <div class="song-lyrics-dropdown ${expanded ? 'open' : ''}"><div class="song-lyrics-dropdown-inner">
+        ${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}
+        <div class="song-dropdown-footer">
+          <button type="button" data-song-edit="${escapeAttr(song.id)}">Edit parts</button>
+          <button class="song-delete-action" type="button" data-song-delete="${escapeAttr(song.id)}">Delete</button>
+        </div>
+      </div></div>
     </article>`;
 }
 function songsLanguageSection(language, songs) {
@@ -1909,9 +1898,6 @@ function normalizeImportedSong(raw, index) {
   if (!raw || typeof raw !== 'object') return null;
   const title = String(raw.title || raw.name || raw.song || '').trim();
   if (!title) return null;
-  const languageText = String(raw.language || raw.lang || '').toLowerCase();
-  const language = languageText.startsWith('te') ? 'telugu' : languageText.startsWith('en') ? 'english' : (/[\u0c00-\u0c7f]/.test(title) ? 'telugu' : 'english');
-  const category = String(raw.category || raw.group || 'General').trim() || 'General';
   let sourceSections = raw.sections || raw.parts || raw.lyricsParts || raw.lyrics || [];
   let sections = [];
   if (Array.isArray(sourceSections)) {
@@ -1937,8 +1923,6 @@ function normalizeImportedSong(raw, index) {
     id: makeId(),
     number: songNumberValue(raw.number || raw.songNumber || raw.no || raw.id),
     title,
-    language,
-    category,
     sections,
     updatedAt: Date.now() + index,
   };
@@ -1957,8 +1941,8 @@ async function handleSongImportFile(file) {
       showToast('Song import cancelled');
       return;
     }
-    const existing = new Set(state.songs.map(song => `${songLanguage(song)}:${normalizeSpaces(song.title || '').toLowerCase()}`));
-    const fresh = imported.filter(song => !existing.has(`${songLanguage(song)}:${normalizeSpaces(song.title).toLowerCase()}`));
+    const existing = new Set(state.songs.map(song => normalizeSpaces(song.title || '').toLowerCase()));
+    const fresh = imported.filter(song => !existing.has(normalizeSpaces(song.title).toLowerCase()));
     const skipped = imported.length - fresh.length;
     if (!fresh.length) {
       showToast('Imported songs already exist');
@@ -1974,31 +1958,23 @@ async function handleSongImportFile(file) {
 }
 function songsResultsHtml() {
   const matching = filteredSongs();
-  const teluguSongs = matching.filter(song => songLanguage(song) === 'telugu');
-  const englishSongs = matching.filter(song => songLanguage(song) === 'english');
-  return `<div class="songs-language-columns">
-    ${songsLanguageSection('telugu', teluguSongs)}
-    ${songsLanguageSection('english', englishSongs)}
-  </div>`;
+  return `<div class="songs-grid royal-songs-grid">${matching.map(songCardHtml).join('') || '<div class="empty-state small-empty">No matching songs.</div>'}</div>`;
 }
 function renderSongs() {
   document.title = 'Songs | verseVIEW';
   const previousModalScroll = state.songModal?.open ? (document.querySelector('.modal-backdrop .shortcut-modal')?.scrollTop || 0) : 0;
-  const matching = filteredSongs();
-  const teluguSongs = matching.filter(song => songLanguage(song) === 'telugu');
-  const englishSongs = matching.filter(song => songLanguage(song) === 'english');
   const validRecent = state.recentSongs.map(id => state.songs.find(song => song.id === id)).filter(Boolean).slice(0, 6);
   const recentHtml = validRecent.length ? `
     <section class="song-browser-strip recently-viewed-strip">
       <div class="song-strip-title"><h3>RECENTLY VIEWED</h3><span>${validRecent.length}</span></div>
-      <div class="recent-song-row">${validRecent.map(song => `<button type="button" data-song-show="${escapeAttr(song.id)}"><strong>${songNumberValue(song.number) ? `#${songNumberValue(song.number)} ` : ''}${escapeHtml(song.title)}</strong><span>${escapeHtml(songCategory(song))}</span></button>`).join('')}</div>
+      <div class="recent-song-row">${validRecent.map(song => `<button type="button" data-song-show="${escapeAttr(song.id)}"><strong>${songNumberValue(song.number) ? `#${songNumberValue(song.number)} ` : ''}${escapeHtml(song.title)}</strong><span>Tap to show</span></button>`).join('')}</div>
     </section>` : '';
   app.innerHTML = pageShell(`
     <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Songs</span></nav></div>
     <div class="songs-layout upgraded-songs-layout">
       <section class="songs-panel themed-panel songs-library-panel">
         <div class="section-head slim">
-          <div class="section-title"><h2>Songs</h2><p>Telugu and English lyrics, part by part, ready for screen 2.</p></div>
+          <div class="section-title"><h2>Songs</h2><p>Numbered lyrics, favorites, and fast screen-2 control for the singing team.</p></div>
           <div class="section-actions">
             <button class="pill-control small-pill" type="button" data-action="song-import">Import JSON</button>
             <button class="button compact-primary" type="button" data-action="song-add">+ Add song</button>
@@ -2007,7 +1983,8 @@ function renderSongs() {
         <input type="file" data-song-import-input accept=".json,application/json" hidden>
         <div class="song-search-row">
           <span class="search-icon">⌕</span>
-          <input type="search" data-song-search value="${escapeAttr(state.songSearch)}" placeholder="Search song number, name, or lyrics" autocomplete="off">
+          <input type="search" data-song-search value="${escapeAttr(state.songSearch)}" placeholder="Search song number, name, or lyrics" autocomplete="off" enterkeyhint="search">
+          <button type="button" data-action="song-search-go">Search</button>
         </div>
         ${recentHtml}
         <div data-song-results>${songsResultsHtml()}</div>
@@ -2019,6 +1996,7 @@ function renderSongs() {
     const modal = document.querySelector('.modal-backdrop .shortcut-modal');
     if (modal) modal.scrollTop = previousModalScroll;
   }
+  if (state.songModal) updateSongSplitHelper();
 }
 
 
@@ -2468,7 +2446,7 @@ function queueChurchPublish() {
 function appThemes() {
   return [
     { id: 'navy', name: 'Midnight Navy', description: 'Modern blue accents', colors: ['#f4f7fb', '#0b2a68', '#ffffff'] },
-    { id: 'dark', name: 'Dark Mode', description: 'True black night operation', colors: ['#000000', '#0284c7', '#f7f7f7'] },
+    { id: 'dark', name: 'Royal Black', description: 'Xbox green glow', colors: ['#000000', '#107c10', '#9bf00b'] },
     { id: 'classic', name: 'Classic White', description: 'Black and white', colors: ['#ffffff', '#111111', '#e5e5e5'] },
   ];
 }
@@ -2537,6 +2515,7 @@ async function renderSettings() {
         </section>
         <section class="theme-picker-card app-theme-card">
           <div class="settings-subhead"><h3>App theme</h3><p>Modern colors for this operator app.</p></div>
+          <button class="pill-control settings-dark-toggle" type="button" data-action="app-dark-toggle" aria-pressed="${normalizeChurchSettings().appTheme === 'dark' ? 'true' : 'false'}">${normalizeChurchSettings().appTheme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}</button>
           <div class="theme-choice-grid app-theme-grid">${appThemes().map(theme => `
             <button type="button" class="theme-choice ${normalizeChurchSettings().appTheme === theme.id ? 'active' : ''}" data-app-theme-choice="${theme.id}">
               <span class="theme-swatch" style="background:linear-gradient(135deg,${theme.colors[0]} 0 48%,${theme.colors[1]} 48% 68%,${theme.colors[2]} 68%)"></span>
@@ -3179,11 +3158,37 @@ function handleShortcutSubmit(form) {
   showToast('Shortcut saved');
 }
 
+function updateSongSplitHelper() {
+  const helper = document.querySelector('[data-song-split-helper]');
+  if (helper) helper.hidden = !(state.songModal && state.songCaret);
+}
 function captureSongCaret(target = document.activeElement) {
   if (!target || !target.matches?.('[data-song-form] textarea[name="partLyrics"]')) return;
   const textareas = [...document.querySelectorAll('[data-song-form] textarea[name="partLyrics"]')];
   const index = textareas.indexOf(target);
-  if (index >= 0) state.songCaret = { index, start: target.selectionStart || 0, end: target.selectionEnd || 0 };
+  if (index >= 0) {
+    state.songCaret = { index, start: target.selectionStart || 0, end: target.selectionEnd || 0 };
+    updateSongSplitHelper();
+  }
+}
+function scrollToSongSearchMatch() {
+  const matching = filteredSongs();
+  const numericQuery = normalizeSpaces(state.songSearch || '').replace(/^#/, '');
+  const exactNumber = /^\d+$/.test(numericQuery) ? matching.find(song => String(songNumberValue(song.number)) === String(Number(numericQuery))) : null;
+  const first = exactNumber || matching[0];
+  if (!first) {
+    showToast('No matching song found');
+    return;
+  }
+  state.expandedSongs.add(first.id);
+  renderSongs();
+  setTimeout(() => {
+    const card = document.querySelector(`[data-song-card="${CSS.escape(first.id)}"]`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.add('song-search-highlight');
+    setTimeout(() => card.classList.remove('song-search-highlight'), 1800);
+  }, 80);
 }
 
 function bindEvents() {
@@ -3392,6 +3397,19 @@ function bindEvents() {
       if (song) sendSongToDisplay(song);
       return;
     }
+    const songFavorite = event.target.closest('[data-song-favorite]');
+    if (songFavorite) {
+      const song = state.songs.find(item => item.id === songFavorite.dataset.songFavorite);
+      if (song) {
+        song.favorite = !song.favorite;
+        song.updatedAt = Date.now();
+        saveSongsLocal(state.songs);
+        publishSongs();
+        renderSongs();
+        showToast(song.favorite ? 'Song marked favorite' : 'Favorite removed');
+      }
+      return;
+    }
     const songEdit = event.target.closest('[data-song-edit]');
     if (songEdit) {
       const song = state.songs.find(item => item.id === songEdit.dataset.songEdit);
@@ -3573,6 +3591,7 @@ function bindEvents() {
     else if (type === 'note-add') openNoteEditor();
     else if (type === 'song-add') openSongEditor();
     else if (type === 'song-import') document.querySelector('[data-song-import-input]')?.click();
+    else if (type === 'song-search-go') scrollToSongSearchMatch();
     else if (type === 'photo-add') document.querySelector('[data-photo-input]')?.click();
     else if (type === 'logo-upload') document.querySelector('[data-church-logo-input]')?.click();
     else if (type === 'logo-remove') updateChurchSettings({ logo: '' });
@@ -3628,7 +3647,7 @@ function bindEvents() {
       const caret = state.songCaret;
       const sections = state.songModal.sections || [];
       const caretIndex = Number(caret?.index);
-      if (Number.isInteger(caretIndex) && caretIndex >= 0 && caretIndex < sections.length) {
+      if (action.dataset.splitHere === 'true' && Number.isInteger(caretIndex) && caretIndex >= 0 && caretIndex < sections.length) {
         const source = sections[caretIndex];
         const lyrics = String(source.lyrics || '');
         const splitAt = clamp(Number(caret.start) || 0, 0, lyrics.length);
@@ -3836,6 +3855,11 @@ function bindEvents() {
   document.addEventListener('keyup', event => captureSongCaret(event.target));
 
   document.addEventListener('keydown', event => {
+    if (event.target.matches('[data-song-search]') && event.key === 'Enter') {
+      event.preventDefault();
+      scrollToSongSearchMatch();
+      return;
+    }
     if (event.target.matches('input, textarea, select')) return;
     if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-open-verse]')) {
       event.preventDefault();
