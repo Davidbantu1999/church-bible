@@ -2668,6 +2668,8 @@ function scrollHomeLibrary(key, instant = false) {
   if (!track || !pane) return;
   track.style.height = `${pane.offsetHeight}px`;
   const left = pane.offsetLeft;
+  track.vvTarget = target;
+  track.vvProgrammaticUntil = Date.now() + (instant ? 180 : 950);
   if (instant) {
     const previous = track.style.scrollBehavior;
     track.style.scrollBehavior = 'auto';
@@ -2716,8 +2718,12 @@ function renderHome() {
       track.vvScrollTimer = setTimeout(() => {
         const width = Math.max(1, track.clientWidth);
         const keys = ['shortcuts', 'notes', 'recent'];
-        const index = clamp(Math.round(track.scrollLeft / width), 0, keys.length - 1);
-        state.homeLibrary = keys[index];
+        if (track.vvProgrammaticUntil && Date.now() < track.vvProgrammaticUntil && track.vvTarget) {
+          state.homeLibrary = track.vvTarget;
+        } else {
+          const index = clamp(Math.round(track.scrollLeft / width), 0, keys.length - 1);
+          state.homeLibrary = keys[index];
+        }
         document.querySelectorAll('[data-home-library]').forEach(button => {
           button.classList.toggle('active', button.dataset.homeLibrary === state.homeLibrary);
         });
