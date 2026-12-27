@@ -22,6 +22,7 @@ const state = {
   songSearch: '',
   expandedSongs: new Set(),
   homeLibrary: 'shortcuts',
+  songCaret: null,
   songLetter: 'all',
   songCategory: 'all',
   recentSongs: loadStored('bible-recent-songs', []),
@@ -501,11 +502,13 @@ function savePhotosLocal(items, updatedAt = Date.now()) {
   localStorage.setItem('bible-photos-updated-at', String(updatedAt));
 }
 function photoSyncMetadata(photo) {
-  const { dataUrl, ...meta } = photo || {};
+  const { dataUrl, originalDataUrl, ...meta } = photo || {};
   return {
     ...meta,
     dataUrl: '',
+    originalDataUrl: '',
     hasPhotoData: Boolean(dataUrl || photo?.url),
+    hasOriginalPhotoData: Boolean(originalDataUrl),
     photoRevision: Number(photo?.updatedAt || 0),
   };
 }
@@ -599,6 +602,9 @@ function receiveSharedLibrary(kind, message) {
       return {
         ...remote,
         dataUrl: remote?.dataUrl || (keepExistingData ? existing?.dataUrl || '' : ''),
+        originalDataUrl: remote?.originalDataUrl || existing?.originalDataUrl || '',
+        originalWidth: Number(remote?.originalWidth || existing?.originalWidth || 0),
+        originalHeight: Number(remote?.originalHeight || existing?.originalHeight || 0),
         crop: remote?.crop || existing?.crop || null,
       };
     });
@@ -1734,7 +1740,7 @@ function songModalHtml() {
           <button type="button" data-action="song-quick-part" data-part-label="Bridge">+ Bridge</button>
         </div>
         <button class="button secondary-light add-passage-button" type="button" data-action="song-add-part">+ Add lyrics part</button>
-        <p class="modal-help">Edit each box separately — for example Chorus, Verse 1, Verse 2, or Bridge.</p>
+        <p class="modal-help">Place the cursor inside lyrics, then tap + Chorus, + Verse, or + Bridge — lyrics split from that point. Save when finished.</p>
         <div class="modal-actions">
           <button class="button secondary-light" type="button" data-action="song-close">Cancel</button>
           <button class="button compact-primary" type="submit">${modal.id ? 'Save changes' : 'Add song'}</button>
@@ -2275,7 +2281,9 @@ function photoModalHtml() {
             <input type="range" name="y" data-photo-crop="y" min="0" max="100" step="1" value="${crop.y}">
           </label>
         </div>
-        <div class="modal-actions">
+        <div class="modal-actions photo-modal-actions">
+          <button class="button secondary-light" type="button" data-action="photo-revert" ${state.photoModal.originalDataUrl ? '' : 'disabled'}>Revert to Original</button>
+          <span class="photo-modal-action-gap"></span>
           <button class="button secondary-light" type="button" data-action="photo-close">Cancel</button>
           <button class="button compact-primary" type="submit">Save photo</button>
         </div>
@@ -2318,6 +2326,11 @@ async function handlePhotoCropSubmit(form) {
     return;
   }
   const image = state.photoEditorImage;
+  if (!photo.originalDataUrl && photo.dataUrl) {
+    photo.originalDataUrl = photo.dataUrl;
+    photo.originalWidth = Number(photo.width) || image.naturalWidth;
+    photo.originalHeight = Number(photo.height) || image.naturalHeight;
+  }
   const rect = photoCropRect(image.naturalWidth, image.naturalHeight, crop);
   const outputWidth = Math.min(1400, Math.max(900, Math.round(rect.sw)));
   const outputHeight = Math.max(1, Math.round(outputWidth * rect.sh / rect.sw));
@@ -2677,6 +2690,7 @@ function scrollHomeLibrary(key, instant = false) {
     track.style.scrollBehavior = previous;
   } else {
     track.scrollTo({ left, behavior: 'smooth' });
+    track.closest('.home-library-browser')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 }
 function renderHome() {
@@ -2691,11 +2705,11 @@ function renderHome() {
     <div class="operator-layout">
       <div class="operator-primary">
         ${passagePickerHtml()}
+        ${homeLibraryQuickNavHtml()}
         ${homeLibraryBrowserHtml()}
       </div>
       <div class="operator-sidebar">
         ${previewPanelHtml()}
-        ${homeLibraryQuickNavHtml()}
       </div>
     </div>
     <section id="books" class="library-section books-section">
@@ -3165,8 +3179,16 @@ function handleShortcutSubmit(form) {
   showToast('Shortcut saved');
 }
 
+function captureSongCaret(target = document.activeElement) {
+  if (!target || !target.matches?.('[data-song-form] textarea[name="partLyrics"]')) return;
+  const textareas = [...document.querySelectorAll('[data-song-form] textarea[name="partLyrics"]')];
+  const index = textareas.indexOf(target);
+  if (index >= 0) state.songCaret = { index, start: target.selectionStart || 0, end: target.selectionEnd || 0 };
+}
+
 function bindEvents() {
   document.addEventListener('click', event => {
+    captureSongCaret(event.target);
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 
     const selectionInput = event.target.closest('input[data-select-verse], .verse-check');
@@ -3558,6 +3580,31 @@ function bindEvents() {
     else if (type === 'photo-next') stepPhoto(1);
     else if (type === 'photo-show-current') showCurrentPhotoToDisplay();
     else if (type === 'photos-show-slides') sendPhotosToDisplay(state.photos, clampPhotoIndex(), true);
+    else if (type === 'photo-revert') {
+      const photo = state.photos.find(item => item.id === state.photoModal?.id);
+      if (!photo?.originalDataUrl) {
+        showToast('No original photo saved for this edit');
+        return;
+      }
+      photo.dataUrl = photo.originalDataUrl;
+      photo.width = Number(photo.originalWidth) || photo.width;
+      photo.height = Number(photo.originalHeight) || photo.height;
+      photo.crop = null;
+      photo.originalDataUrl = '';
+      photo.originalWidth = 0;
+      photo.originalHeight = 0;
+      photo.updatedAt = Date.now();
+      try {
+        savePhotosLocal(state.photos);
+        publishPhotos([photo]);
+        state.photoModal = null;
+        state.photoEditorImage = null;
+        renderPhotos();
+        showToast('Photo reverted to original');
+      } catch {
+        showToast('Could not revert photo');
+      }
+    }
     else if (type === 'photo-close') {
       state.photoModal = null;
       state.photoEditorImage = null;
@@ -3578,8 +3625,30 @@ function bindEvents() {
         const verseCount = (state.songModal.sections || []).filter(section => /^verse\b/i.test(section.label || '')).length;
         label = `Verse ${verseCount + 1}`;
       }
-      state.songModal.sections.push({ id: makeId(), label, lyrics: '' });
-      renderSongs();
+      const caret = state.songCaret;
+      const sections = state.songModal.sections || [];
+      const caretIndex = Number(caret?.index);
+      if (Number.isInteger(caretIndex) && caretIndex >= 0 && caretIndex < sections.length) {
+        const source = sections[caretIndex];
+        const lyrics = String(source.lyrics || '');
+        const splitAt = clamp(Number(caret.start) || 0, 0, lyrics.length);
+        source.lyrics = lyrics.slice(0, splitAt).trimEnd();
+        const nextLyrics = lyrics.slice(splitAt).trimStart();
+        sections.splice(caretIndex + 1, 0, { id: makeId(), label, lyrics: nextLyrics });
+        state.songCaret = { index: caretIndex + 1, start: 0, end: 0 };
+        renderSongs();
+        setTimeout(() => {
+          const textarea = document.querySelectorAll('[data-song-form] textarea[name="partLyrics"]')[caretIndex + 1];
+          if (textarea) {
+            textarea.focus();
+            textarea.setSelectionRange(0, 0);
+          }
+        }, 0);
+        showToast('Lyrics split at cursor — save when finished');
+      } else {
+        state.songModal.sections.push({ id: makeId(), label, lyrics: '' });
+        renderSongs();
+      }
     } else if (type === 'song-remove-part') {
       captureSongModal();
       const part = action.closest('[data-song-part]');
@@ -3708,6 +3777,7 @@ function bindEvents() {
       drawPhotoCropPreview();
       return;
     }
+    captureSongCaret(event.target);
     if (event.target.matches('[data-song-search]')) {
       state.songSearch = event.target.value;
       const results = document.querySelector('[data-song-results]');
@@ -3762,6 +3832,8 @@ function bindEvents() {
       location.hash = `#/search/${encodeURIComponent(query)}`;
     }
   });
+
+  document.addEventListener('keyup', event => captureSongCaret(event.target));
 
   document.addEventListener('keydown', event => {
     if (event.target.matches('input, textarea, select')) return;
