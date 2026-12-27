@@ -56,8 +56,8 @@ Browsers do not allow a web page to force a window onto a particular monitor or 
 ## Scripture text
 
 - English: King James Version, public domain.
-- Telugu: Free Bibles India, Creative Commons Attribution-ShareAlike 4.0. Original work available at http://www.freebiblesindia.in.
-- Telugu source license: `data/telugu-license.txt`.
+- Telugu: Telugu Old Version (BSI/TELUBSI), imported from the XML file supplied by the church/app owner. The source XML file is not committed.
+- Telugu source note: `data/telugu-license.txt`.
 - MQTT.js browser client: MIT license, `mqtt-license.txt`.
 
 Shared projection uses Firebase when available and a public MQTT broker as a lightweight fallback transport. Retained synchronization messages can include display state, shortcuts, prayer notes, songs, photos, church branding, themes, and recents; do not use this app for private or sensitive content.

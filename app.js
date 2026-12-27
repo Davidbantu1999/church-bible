@@ -103,13 +103,13 @@ async function fetchJson(url) {
   return response.json();
 }
 async function loadBooks() {
-  const data = await fetchJson('data/books.json?v=20251222');
+  const data = await fetchJson('data/books.json?v=20261227-5');
   state.books = data.books;
 }
 async function loadBook(id) {
   id = Number(id);
   if (!state.bookCache.has(id)) {
-    state.bookCache.set(id, fetchJson(`data/book-${id}.json?v=20251222`).then(data => {
+    state.bookCache.set(id, fetchJson(`data/book-${id}.json?v=20261227-5`).then(data => {
       state.bookData.set(id, data);
       return data;
     }));
