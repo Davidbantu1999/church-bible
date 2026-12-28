@@ -5046,3 +5046,21 @@ html[data-app-theme="dark"] body { background-color: #070b16 !important; }
   color: #f1f5f9 !important;
   border-color: rgba(148,163,184,.16) !important;
 }
+.fullscreen-verse {
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+}
+.fullscreen-body {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.fullscreen-verse .projection-text {
+  font-size: calc(clamp(1.55rem, 4.1vw, 4rem) * var(--reader-scale, 1));
+}
+.fullscreen-verse .projection-text.english {
+  font-size: calc(clamp(1.08rem, 2.45vw, 2.25rem) * var(--reader-scale, 1));
+}
+.fullscreen-bottom .verse-nav { justify-self: start; min-width: min(190px, 34vw); }
+.fullscreen-bottom .verse-nav.next { justify-self: end; }
