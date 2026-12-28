@@ -1058,6 +1058,7 @@ function previewPanelHtml() {
   const items = payload.items || [];
   const notes = payload.type === 'notes' && Array.isArray(payload.notes) ? payload.notes : [];
   const song = payload.type === 'song' && payload.song ? payload.song : null;
+  const songSections = song && Array.isArray(song.sections) ? song.sections.filter(section => section && section.lyrics) : [];
   const photos = payload.type === 'photos' ? resolvePayloadPhotos(payload) : [];
   const first = items[0];
   let title = 'Live preview';
@@ -1068,7 +1069,7 @@ function previewPanelHtml() {
     title = photo.name || 'Photo on screen';
     body = `<div class="preview-photo-inline"><img src="${escapeAttr(photo.dataUrl || photo.url)}" alt="${escapeAttr(photo.name || 'Photo')}"></div><p class="preview-subtext">${index + 1} of ${photos.length}${payload.autoSlides ? ' • auto slides' : ''}</p>`;
   } else if (song) {
-    const sections = Array.isArray(song.sections) ? song.sections : [];
+    const sections = songSections;
     const activeIndex = Number.isInteger(payload.activeSectionIndex) ? clamp(Number(payload.activeSectionIndex), 0, Math.max(0, sections.length - 1)) : null;
     const visibleSections = activeIndex == null ? sections : [sections[activeIndex]].filter(Boolean);
     title = song.title || 'Song on screen';
@@ -1090,7 +1091,7 @@ function previewPanelHtml() {
         <button class="icon-text-button" type="button" data-action="display-prev" aria-label="Previous verse">‹ Prev</button>
         <button class="icon-text-button" type="button" data-action="display-next" aria-label="Next verse">Next ›</button>
       </div>`;
-  const songControls = song ? `
+  const songControls = song && songSections.length > 1 ? `
       <div class="preview-actions song-preview-stepper">
         <button class="icon-text-button" type="button" data-action="display-song-prev" aria-label="Previous lyric part">↑ Up</button>
         <button class="icon-text-button" type="button" data-action="display-song-next" aria-label="Next lyric part">Down ↓</button>
