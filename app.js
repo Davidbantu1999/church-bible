@@ -553,8 +553,7 @@ function applyAppTheme() {
   const appTheme = settings.appTheme || 'navy';
   document.documentElement.dataset.appTheme = appTheme;
   document.documentElement.dataset.accent = settings.accent || 'purple';
-  const accentHex = accentColors().find(accent => accent.id === settings.accent)?.color || '#7c3aed';
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appTheme === 'dark' ? '#000000' : accentHex);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appTheme === 'dark' ? '#070b16' : '#0b1020');
   const darkMode = appTheme === 'dark';
   document.querySelectorAll('[data-action="app-dark-toggle"]').forEach(button => {
     button.textContent = darkMode ? 'Switch to Light' : 'Switch to Dark';
