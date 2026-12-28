@@ -24,6 +24,8 @@ const state = {
   songFavoritesOnly: false,
   songImportOpen: false,
   expandedSongs: new Set(),
+  expandedShortcuts: new Set(),
+  expandedNotes: new Set(),
   homeLibrary: 'shortcuts',
   songCaret: null,
   songLetter: 'all',
@@ -1436,31 +1438,37 @@ function preloadShortcutBooks() {
 function shortcutsSectionHtml() {
   const cards = state.shortcuts.map(shortcut => {
     const refs = normalizeRefs(shortcut.refs || []);
+    const expanded = state.expandedShortcuts.has(shortcut.id);
     const verseButtons = refs.map(ref => `
       <button class="shortcut-verse-box" type="button" data-shortcut-verse="${escapeAttr(shortcut.id)}" data-ref="${escapeAttr(refKey(ref))}" title="Project ${escapeAttr(formatRef(ref))}">
         <span class="shortcut-verse-head">${escapeHtml(formatRef(ref))}</span>
         <span class="shortcut-verse-copy">${shortcutVerseTextHtml(ref)}</span>
       </button>`).join('');
     return `
-    <article class="shortcut-card">
-      <div class="shortcut-card-head">
-        <div class="shortcut-main" title="${escapeAttr(shortcut.label || shortcutReferenceText(shortcut))}">
-          <strong>${escapeHtml(shortcut.label || shortcutReferenceText(shortcut))}</strong>
-          <span>${refs.length} verse${refs.length === 1 ? '' : 's'}</span>
-        </div>
+    <article class="shortcut-card collapsible-card ${expanded ? 'expanded' : ''}">
+      <div class="shortcut-card-head collapsible-card-head">
+        <button class="collapse-toggle shortcut-collapse-toggle" type="button" data-shortcut-toggle="${escapeAttr(shortcut.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
+          <span class="collapse-arrow" aria-hidden="true">${expanded ? '▴' : '▾'}</span>
+          <span class="shortcut-main" title="${escapeAttr(shortcut.label || shortcutReferenceText(shortcut))}">
+            <strong>${escapeHtml(shortcut.label || shortcutReferenceText(shortcut))}</strong>
+            <span>${refs.length} verse${refs.length === 1 ? '' : 's'}</span>
+          </span>
+        </button>
         <div class="shortcut-actions">
           <button type="button" data-shortcut-edit="${escapeAttr(shortcut.id)}" aria-label="Edit ${escapeAttr(shortcut.label || 'shortcut')}">Edit</button>
           <button type="button" data-shortcut-delete="${escapeAttr(shortcut.id)}" aria-label="Delete ${escapeAttr(shortcut.label || 'shortcut')}">Delete</button>
         </div>
       </div>
-      <div class="shortcut-verse-list">${verseButtons}</div>
-      ${refs.length > 1 ? `<button class="shortcut-show-all" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}">Show all verses</button>` : ''}
+      <div class="collapsible-card-body shortcut-collapsible-body">
+        <div class="shortcut-verse-list">${verseButtons}</div>
+        ${refs.length > 1 ? `<button class="shortcut-show-all" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}">Show all verses</button>` : ''}
+      </div>
     </article>`;
   }).join('');
   return `
     <section class="library-section compact-section" id="shortcuts">
       <div class="section-head slim">
-        <div class="section-title"><h2>Shortcuts</h2><p>Tap a verse box for one verse, or Show all verses for the full shortcut.</p></div>
+        <div class="section-title"><h2>Shortcuts</h2><p>Open a compact shortcut, then tap a verse box or Show all verses.</p></div>
         <button class="button compact-primary" type="button" data-action="shortcut-add">+ Add</button>
       </div>
       <div class="shortcut-grid">${cards || '<div class="empty-state small-empty">No shortcuts yet. Add the verses your church uses often.</div>'}</div>
@@ -1522,25 +1530,34 @@ function projectionNoteScheduleHtml(note) {
 function notesSectionHtml() {
   const activeIds = new Set(state.notes.map(note => note.id));
   state.selectedNotes = new Set([...state.selectedNotes].filter(id => activeIds.has(id)));
-  const cards = state.notes.map(note => `
-    <article class="note-card">
-      <div class="note-card-top">
+  const cards = state.notes.map(note => {
+    const expanded = state.expandedNotes.has(note.id);
+    const schedule = [formatNoteDate(note.date), formatNoteTime(note.time)].filter(Boolean).join(' • ');
+    return `
+    <article class="note-card collapsible-card ${expanded ? 'expanded' : ''}">
+      <div class="note-card-top note-collapsible-head">
         <label class="note-mark"><input type="checkbox" data-select-note="${escapeAttr(note.id)}" ${state.selectedNotes.has(note.id) ? 'checked' : ''}> Mark</label>
+        <button class="collapse-toggle note-collapse-toggle" type="button" data-note-toggle="${escapeAttr(note.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
+          <span class="collapse-arrow" aria-hidden="true">${expanded ? '▴' : '▾'}</span>
+          <span class="note-collapsed-copy"><strong>${escapeHtml(note.names || 'Prayer note')}</strong><small>${escapeHtml(schedule || summarizeText(note.note || '', 44))}</small></span>
+        </button>
         <button class="note-show-button" type="button" data-note-show="${escapeAttr(note.id)}">Show</button>
       </div>
-      <h3>${escapeHtml(note.names || 'Prayer note')}</h3>
-      <p>${escapeHtml(note.note || '')}</p>
-      ${noteScheduleHtml(note)}
-      ${note.address ? `<div class="note-address">${escapeHtml(note.address)}</div>` : ''}
-      <div class="note-actions">
-        <button type="button" data-note-edit="${escapeAttr(note.id)}">Edit</button>
-        <button type="button" data-note-delete="${escapeAttr(note.id)}">Delete</button>
+      <div class="collapsible-card-body note-collapsible-body">
+        <p>${escapeHtml(note.note || '')}</p>
+        ${noteScheduleHtml(note)}
+        ${note.address ? `<div class="note-address">${escapeHtml(note.address)}</div>` : ''}
+        <div class="note-actions">
+          <button type="button" data-note-edit="${escapeAttr(note.id)}">Edit</button>
+          <button type="button" data-note-delete="${escapeAttr(note.id)}">Delete</button>
+        </div>
       </div>
-    </article>`).join('');
+    </article>`;
+  }).join('');
   return `
     <section class="library-section compact-section" id="notes">
       <div class="section-head slim">
-        <div class="section-title"><h2>Prayer notes</h2><p>Mark notes and show them on screen 2.</p></div>
+        <div class="section-title"><h2>Prayer notes</h2><p>Open a compact note, mark it, and show it on screen 2.</p></div>
         <div class="section-actions">
           <button class="pill-control small-pill" type="button" data-action="notes-show-marked">Show marked</button>
           <button class="button compact-primary" type="button" data-action="note-add">+ Add</button>
@@ -1738,7 +1755,6 @@ function filteredSongs() {
   const query = normalizeSpaces(state.songSearch || '').toLocaleLowerCase();
   return state.songs.slice().sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || (songNumberValue(a.number) || 99999) - (songNumberValue(b.number) || 99999) || String(a.title || '').localeCompare(String(b.title || ''))).filter(song => {
     if (state.songFavoritesOnly && !song.favorite) return false;
-    if (!songMatchesDigitSearch(song)) return false;
     if (query && !songSearchText(song).includes(query)) return false;
     return true;
   });
@@ -1788,7 +1804,7 @@ function songModalHtml() {
           <button type="button" data-action="song-quick-part" data-part-label="Bridge">+ Bridge</button>
         </div>
         <button class="button secondary-light add-passage-button" type="button" data-action="song-add-part">+ Add custom part</button>
-        <p class="modal-help">Tap inside the lyrics where the next part should begin, then choose Chorus, Verse, or Bridge in the green split box. Save when finished.</p>
+        <p class="modal-help">Tap inside the lyrics or at an empty line, then choose Chorus, Verse, or Bridge in the dark split box. Choosing one breaks the lyrics there automatically; otherwise use + Add custom part manually. Save when finished.</p>
         <div class="modal-actions">
           <button class="button secondary-light" type="button" data-action="song-close">Cancel</button>
           <button class="button compact-primary" type="submit">${modal.id ? 'Save changes' : 'Add song'}</button>
@@ -2068,8 +2084,8 @@ function renderSongs() {
           <span class="search-icon">⌕</span>
           <input type="search" data-song-search value="${escapeAttr(state.songSearch)}" placeholder="Search song number, name, or lyrics" autocomplete="off" enterkeyhint="search">
           <button type="button" data-action="song-search-go">Search</button>
+          <button type="button" data-action="song-search-clear">Clear</button>
         </div>
-        ${songDigitPickerHtml()}
         <div data-song-results>${songsResultsHtml()}</div>
       </section>
       <div class="songs-sidebar">${previewPanelHtml()}</div>
@@ -3227,6 +3243,7 @@ function handleShortcutSubmit(form) {
   }
   const normalized = normalizeRefs(refs);
   const defaultLabel = normalized.map(formatRef).join(' • ');
+  let savedShortcutId = modal.id || '';
   if (modal.id) {
     const existing = state.shortcuts.find(shortcut => shortcut.id === modal.id);
     if (existing) {
@@ -3234,8 +3251,10 @@ function handleShortcutSubmit(form) {
       existing.refs = normalized;
     }
   } else {
-    state.shortcuts.unshift({ id: makeId(), label: label || defaultLabel, refs: normalized });
+    savedShortcutId = makeId();
+    state.shortcuts.unshift({ id: savedShortcutId, label: label || defaultLabel, refs: normalized });
   }
+  if (savedShortcutId) state.expandedShortcuts.add(savedShortcutId);
   saveShortcutsLocal(state.shortcuts);
   publishShortcuts();
   state.shortcutModal = null;
@@ -3243,14 +3262,29 @@ function handleShortcutSubmit(form) {
   showToast('Shortcut saved');
 }
 
+function songCaretIsAtEmptyLine(text, position) {
+  const value = String(text || '');
+  const pos = clamp(Number(position) || 0, 0, value.length);
+  const lineStart = value.lastIndexOf('\n', Math.max(0, pos - 1)) + 1;
+  const nextBreak = value.indexOf('\n', pos);
+  const lineEnd = nextBreak === -1 ? value.length : nextBreak;
+  return !value.slice(lineStart, lineEnd).trim();
+}
 function updateSongSplitHelper() {
   const helper = document.querySelector('[data-song-split-helper]');
   if (!helper) return;
-  const show = Boolean(state.songModal && state.songCaret);
+  const caret = state.songCaret;
+  const textareas = [...document.querySelectorAll('[data-song-form] textarea[name="partLyrics"]')];
+  const textarea = Number.isInteger(Number(caret?.index)) ? textareas[Number(caret.index)] : null;
+  const show = Boolean(state.songModal && caret && textarea);
   helper.hidden = !show;
   if (!show) return;
-  const anchor = document.querySelector('[data-song-form] .song-number-title-row');
-  if (anchor && anchor.nextElementSibling !== helper) anchor.insertAdjacentElement('afterend', helper);
+  const editor = textarea.closest('[data-song-part]');
+  if (editor && editor.nextElementSibling !== helper) editor.insertAdjacentElement('afterend', helper);
+  const emptyLine = songCaretIsAtEmptyLine(textarea.value, caret.start);
+  helper.classList.toggle('at-empty-line', emptyLine);
+  const label = helper.querySelector('strong');
+  if (label) label.textContent = emptyLine ? 'Empty line found — add a separate part here?' : 'Make a separate part here?';
 }
 function captureSongCaret(target = document.activeElement) {
   if (!target || !target.matches?.('[data-song-form] textarea[name="partLyrics"]')) return;
@@ -3404,6 +3438,22 @@ function bindEvents() {
     const homeLibraryButton = event.target.closest('[data-home-library]');
     if (homeLibraryButton) {
       scrollHomeLibrary(homeLibraryButton.dataset.homeLibrary);
+      return;
+    }
+    const shortcutToggle = event.target.closest('[data-shortcut-toggle]');
+    if (shortcutToggle) {
+      const id = shortcutToggle.dataset.shortcutToggle;
+      if (state.expandedShortcuts.has(id)) state.expandedShortcuts.delete(id);
+      else state.expandedShortcuts.add(id);
+      renderHome();
+      return;
+    }
+    const noteToggle = event.target.closest('[data-note-toggle]');
+    if (noteToggle) {
+      const id = noteToggle.dataset.noteToggle;
+      if (state.expandedNotes.has(id)) state.expandedNotes.delete(id);
+      else state.expandedNotes.add(id);
+      renderHome();
       return;
     }
     const shortcutVerse = event.target.closest('[data-shortcut-verse]');
@@ -3719,6 +3769,12 @@ function bindEvents() {
       renderSongs();
     }
     else if (type === 'song-search-go') scrollToSongSearchMatch();
+    else if (type === 'song-search-clear') {
+      state.songSearch = '';
+      state.songDigitSearch = [];
+      renderSongs();
+      showToast('Song search cleared');
+    }
     else if (type === 'photo-add') document.querySelector('[data-photo-input]')?.click();
     else if (type === 'logo-upload') document.querySelector('[data-church-logo-input]')?.click();
     else if (type === 'logo-remove') updateChurchSettings({ logo: '' });
