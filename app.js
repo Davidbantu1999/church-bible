@@ -541,20 +541,20 @@ function publishPhotos(changedPhotos = []) {
 }
 function normalizeChurchSettings(value = state.church) {
   const themes = ['classic', 'xbox', 'midnight', 'royal', 'violet'];
-  const accents = ['purple', 'blue', 'teal', 'pink', 'orange', 'green'];
+  const accents = ['electric', 'blue', 'teal', 'pink', 'orange', 'green'];
   return {
     churchName: String(value?.churchName || '').trim().slice(0, 90),
     logo: String(value?.logo || ''),
     theme: themes.includes(value?.theme) ? value.theme : 'classic',
     appTheme: value?.appTheme === 'dark' ? 'dark' : 'navy',
-    accent: accents.includes(value?.accent) ? value.accent : 'purple',
+    accent: accents.includes(value?.accent) ? value.accent : 'electric',
   };
 }
 function applyAppTheme() {
   const settings = normalizeChurchSettings();
   const appTheme = settings.appTheme || 'navy';
   document.documentElement.dataset.appTheme = appTheme;
-  document.documentElement.dataset.accent = settings.accent || 'purple';
+  document.documentElement.dataset.accent = settings.accent || 'electric';
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appTheme === 'dark' ? '#070b16' : '#0b1020');
   const darkMode = appTheme === 'dark';
   document.querySelectorAll('[data-action="app-dark-toggle"]').forEach(button => {
@@ -892,6 +892,13 @@ function formatRef(ref) {
   const meta = bookMeta(ref.book);
   return meta ? `${meta.english} ${ref.chapter}:${ref.verse}` : `Book ${ref.book} ${ref.chapter}:${ref.verse}`;
 }
+function formatRefTelugu(ref) {
+  const meta = bookMeta(ref.book);
+  return meta ? `${meta.telugu} ${ref.chapter}:${ref.verse}` : `పుస్తకము ${ref.book} ${ref.chapter}:${ref.verse}`;
+}
+function shortcutReferenceMarkup(ref) {
+  return `<span class="shortcut-verse-head">${escapeHtml(formatRef(ref))}</span><span class="shortcut-verse-sub">${escapeHtml(formatRefTelugu(ref))}</span>`;
+}
 async function buildDisplayItems(refs) {
   const normalized = normalizeRefs(refs);
   const items = [];
@@ -1062,8 +1069,11 @@ function previewPanelHtml() {
     body = `<div class="preview-photo-inline"><img src="${escapeAttr(photo.dataUrl || photo.url)}" alt="${escapeAttr(photo.name || 'Photo')}"></div><p class="preview-subtext">${index + 1} of ${photos.length}${payload.autoSlides ? ' • auto slides' : ''}</p>`;
   } else if (song) {
     const sections = Array.isArray(song.sections) ? song.sections : [];
+    const activeIndex = Number.isInteger(payload.activeSectionIndex) ? clamp(Number(payload.activeSectionIndex), 0, Math.max(0, sections.length - 1)) : null;
+    const visibleSections = activeIndex == null ? sections : [sections[activeIndex]].filter(Boolean);
     title = song.title || 'Song on screen';
-    body = `<p class="preview-reference">${escapeHtml(song.title || 'Song')}</p><p class="preview-text note-preview-text">${escapeHtml(summarizeText(sections.map(section => section.lyrics).join('\n'), 165))}</p><p class="preview-subtext">${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p>`;
+    const partStatus = activeIndex == null ? `${sections.length} lyric part${sections.length === 1 ? '' : 's'}` : `${sections[activeIndex]?.label || 'Lyric part'} • ${activeIndex + 1} of ${sections.length}`;
+    body = `<p class="preview-reference">${escapeHtml(song.title || 'Song')}</p><p class="preview-text note-preview-text">${escapeHtml(summarizeText(visibleSections.map(section => section.lyrics).join('\n'), 165))}</p><p class="preview-subtext">${escapeHtml(partStatus)}</p>`;
   } else if (notes.length) {
     title = notes.length === 1 ? 'Prayer note on screen' : `${notes.length} prayer notes on screen`;
     body = notes.length === 1
@@ -1080,11 +1090,17 @@ function previewPanelHtml() {
         <button class="icon-text-button" type="button" data-action="display-prev" aria-label="Previous verse">‹ Prev</button>
         <button class="icon-text-button" type="button" data-action="display-next" aria-label="Next verse">Next ›</button>
       </div>`;
+  const songControls = song ? `
+      <div class="preview-actions song-preview-stepper">
+        <button class="icon-text-button" type="button" data-action="display-song-prev" aria-label="Previous lyric part">↑ Up</button>
+        <button class="icon-text-button" type="button" data-action="display-song-next" aria-label="Next lyric part">Down ↓</button>
+      </div>` : '';
   return `
     <aside class="preview-panel preview-theme-${escapeAttr(normalizeChurchSettings().theme)}" data-preview-panel>
       <div class="panel-heading"><span>${escapeHtml(title)}</span></div>
       <div class="preview-box">${body}</div>
       ${verseControls}
+      ${songControls}
       <div class="preview-actions main-actions">
         <button class="button compact-primary" type="button" data-action="open-display">Open 2nd screen</button>
         <button class="button secondary-light" type="button" data-action="clear-display">Clear</button>
@@ -1110,6 +1126,25 @@ function stepDisplayVerse(delta) {
   const chapterChanged = current.book !== target.book || current.chapter !== target.chapter;
   sendRefsToDisplay([target], { remember: chapterChanged });
   if (parseHash().name === 'home') renderHome();
+}
+function stepDisplaySong(delta) {
+  const payload = readDisplayState();
+  const song = payload?.type === 'song' ? payload.song : null;
+  const sections = Array.isArray(song?.sections) ? song.sections.filter(section => section && section.lyrics) : [];
+  if (!song || sections.length < 2) {
+    showToast('Show a song with multiple lyric parts first');
+    return;
+  }
+  const activeRaw = payload.activeSectionIndex;
+  const active = Number.isInteger(activeRaw) ? clamp(activeRaw, 0, sections.length - 1) : -1;
+  const target = active + delta;
+  if (target < -1 || target >= sections.length) {
+    showToast(delta > 0 ? 'Already at the last lyric part' : 'Already showing the full song');
+    return;
+  }
+  const activeSectionIndex = target === -1 ? null : target;
+  publishDisplay({ ...payload, type: 'song', items: [], song, activeSectionIndex });
+  showToast(activeSectionIndex == null ? 'Full song on screen 2' : `${sections[activeSectionIndex].label || `Part ${activeSectionIndex + 1}`} on screen 2`);
 }
 
 function parseHash() {
@@ -1300,10 +1335,12 @@ function renderDisplayPayload(payload) {
       app.innerHTML = `<main class="projection-screen projection-waiting ${themeClass}">${projectionBrandingHtml(true)}</main>`;
       return;
     }
-    const lyricsLength = sections.reduce((total, section) => total + String(section.lyrics || '').length, 0);
+    const activeIndex = Number.isInteger(payload.activeSectionIndex) ? clamp(Number(payload.activeSectionIndex), 0, sections.length - 1) : null;
+    const visibleSections = activeIndex == null ? sections : [sections[activeIndex]];
+    const lyricsLength = visibleSections.reduce((total, section) => total + String(section.lyrics || '').length, 0);
     const density = lyricsLength < 650 ? 'size-large' : lyricsLength < 1400 ? 'size-medium' : lyricsLength < 2400 ? 'size-compact' : 'size-dense';
     const lyricClass = songLanguage(song) === 'telugu' ? 'projection-te' : 'projection-en';
-    const sectionCards = sections.map((section, index) => `
+    const sectionCards = visibleSections.map((section, index) => `
       <section class="projection-song-section">
         <h3>${escapeHtml(section.label || `Part ${index + 1}`)}</h3>
         <p class="${lyricClass}">${escapeHtml(section.lyrics || '')}</p>
@@ -1401,8 +1438,8 @@ function shortcutVerseTextHtml(ref) {
 function updateShortcutVerseTexts() {
   document.querySelectorAll('.shortcut-verse-box[data-ref]').forEach(button => {
     const ref = parseRefKey(button.dataset.ref);
-    if (!ref || !state.bookData.has(Number(ref.book))) return;
-    button.innerHTML = `<span class="shortcut-verse-head">${escapeHtml(formatRef(ref))}</span><span class="shortcut-verse-copy">${shortcutVerseTextHtml(ref)}</span>`;
+    if (!ref) return;
+    button.innerHTML = shortcutReferenceMarkup(ref);
   });
 }
 function recentVerseTextHtml(entry) {
@@ -1440,10 +1477,12 @@ function shortcutsSectionHtml() {
     const refs = normalizeRefs(shortcut.refs || []);
     const expanded = state.expandedShortcuts.has(shortcut.id);
     const verseButtons = refs.map(ref => `
-      <button class="shortcut-verse-box" type="button" data-shortcut-verse="${escapeAttr(shortcut.id)}" data-ref="${escapeAttr(refKey(ref))}" title="Project ${escapeAttr(formatRef(ref))}">
-        <span class="shortcut-verse-head">${escapeHtml(formatRef(ref))}</span>
-        <span class="shortcut-verse-copy">${shortcutVerseTextHtml(ref)}</span>
-      </button>`).join('');
+      <div class="shortcut-verse-row">
+        <button class="shortcut-verse-box" type="button" data-shortcut-verse="${escapeAttr(shortcut.id)}" data-ref="${escapeAttr(refKey(ref))}" title="Project ${escapeAttr(formatRef(ref))}">
+          ${shortcutReferenceMarkup(ref)}
+        </button>
+        <button class="shortcut-read-button" type="button" data-shortcut-read="${escapeAttr(refKey(ref))}" title="Read ${escapeAttr(formatRef(ref))}">Read</button>
+      </div>`).join('');
     return `
     <article class="shortcut-card collapsible-card ${expanded ? 'expanded' : ''}">
       <div class="shortcut-card-head collapsible-card-head">
@@ -1718,6 +1757,25 @@ function normalizeSongSections(sections) {
     lyrics: String(section?.lyrics || '').trim(),
   })).filter(section => section.lyrics);
 }
+function songAutoTitle(sections) {
+  const lyrics = (Array.isArray(sections) ? sections : []).map(section => String(section?.lyrics || '')).join(' ');
+  return normalizeSpaces(lyrics).split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
+}
+function cloneSongEditState(modal) {
+  return {
+    number: modal?.number || '',
+    title: modal?.title || '',
+    autoTitle: modal?.autoTitle !== false,
+    sections: (modal?.sections || []).map(section => ({ ...section })),
+  };
+}
+function pushSongUndo() {
+  if (!state.songModal) return;
+  captureSongModal();
+  const undoStack = Array.isArray(state.songModal.undoStack) ? state.songModal.undoStack : [];
+  undoStack.push(cloneSongEditState(state.songModal));
+  state.songModal.undoStack = undoStack.slice(-25);
+}
 function songLanguage(song) {
   const explicit = String(song?.language || '').toLowerCase();
   if (explicit.startsWith('te')) return 'telugu';
@@ -1751,12 +1809,21 @@ function completeDigitSongNumber() {
   const selected = normalizedSongDigitSearch();
   return selected.length && selected.every(Boolean) ? Number(selected.join('')) : null;
 }
+function songMatchesSearch(song, query) {
+  if (!query) return true;
+  const numeric = query.replace(/^#/, '').trim();
+  const number = songNumberValue(song.number);
+  if (/^\d+$/.test(numeric) && number) {
+    const normalizedNumber = String(Number(numeric));
+    if (String(number).includes(normalizedNumber)) return true;
+  }
+  return songSearchText(song).includes(query);
+}
 function filteredSongs() {
   const query = normalizeSpaces(state.songSearch || '').toLocaleLowerCase();
   return state.songs.slice().sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || (songNumberValue(a.number) || 99999) - (songNumberValue(b.number) || 99999) || String(a.title || '').localeCompare(String(b.title || ''))).filter(song => {
     if (state.songFavoritesOnly && !song.favorite) return false;
-    if (query && !songSearchText(song).includes(query)) return false;
-    return true;
+    return songMatchesSearch(song, query);
   });
 }
 function songCategories() {
@@ -1785,7 +1852,7 @@ function songModalHtml() {
             <input type="number" name="number" min="1" step="1" inputmode="numeric" value="${escapeAttr(songNumberValue(modal.number) || nextSongNumber(modal.id))}" placeholder="1" autocomplete="off">
           </label>
           <label class="field-label">Song name
-            <input name="title" required value="${escapeAttr(modal.title || '')}" placeholder="Song name" autocomplete="off">
+            <input name="title" value="${escapeAttr(modal.title || '')}" placeholder="Auto: first 3 lyrics words" autocomplete="off">
           </label>
         </div>
         <div class="song-parts-list" data-song-parts>${parts}</div>
@@ -1802,6 +1869,7 @@ function songModalHtml() {
           <button type="button" data-action="song-quick-part" data-part-label="Chorus">+ Chorus</button>
           <button type="button" data-action="song-quick-part" data-part-label="Verse">+ Verse</button>
           <button type="button" data-action="song-quick-part" data-part-label="Bridge">+ Bridge</button>
+          <button class="song-undo-button" type="button" data-action="song-undo" ${modal.undoStack?.length ? '' : 'disabled'}>↶ Undo</button>
         </div>
         <button class="button secondary-light add-passage-button" type="button" data-action="song-add-part">+ Add custom part</button>
         <p class="modal-help">Tap inside the lyrics or at an empty line, then choose Chorus, Verse, or Bridge in the dark split box. Choosing one breaks the lyrics there automatically; otherwise use + Add custom part manually. Save when finished.</p>
@@ -1815,15 +1883,18 @@ function songModalHtml() {
 function openSongEditor(song = null) {
   state.songModal = song ? {
     ...song,
+    autoTitle: !String(song.title || '').trim(),
+    undoStack: [],
     sections: (song.sections || []).map(section => ({ ...section })),
   } : {
     id: null,
     number: nextSongNumber(),
     title: '',
+    autoTitle: true,
+    undoStack: [],
     sections: [{ id: makeId(), label: 'Chorus', lyrics: '' }],
   };
   renderSongs();
-  setTimeout(() => document.querySelector('[data-song-form] input[name="title"]')?.focus(), 0);
 }
 function captureSongModal() {
   const form = document.querySelector('[data-song-form]');
@@ -1845,21 +1916,29 @@ function songPartEditorHtml(section, index) {
         </label>
         <button class="song-remove-part" type="button" data-action="song-remove-part" aria-label="Remove lyrics part">×</button>
       </div>
+      <div class="song-part-type-row" aria-label="Mark lyrics part">
+        <span>Mark as</span>
+        <button type="button" data-action="song-part-type" data-part-type="Chorus">Chorus</button>
+        <button type="button" data-action="song-part-type" data-part-type="Verse">Verse</button>
+        <button type="button" data-action="song-part-type" data-part-type="Bridge">Bridge</button>
+      </div>
       <label class="field-label">Lyrics
         <textarea name="partLyrics" rows="5" placeholder="Type this song part lyrics">${escapeHtml(section.lyrics || '')}</textarea>
       </label>
     </div>`;
 }
 function sendSongToDisplay(song, sectionId = null) {
-  const sections = normalizeSongSections(song?.sections).filter(section => !sectionId || section.id === sectionId);
+  const sections = normalizeSongSections(song?.sections);
   if (!sections.length) {
     showToast('Add lyrics before showing this song');
     return;
   }
+  const activeSectionIndex = sectionId ? Math.max(0, sections.findIndex(section => section.id === sectionId)) : null;
   recordRecentSong(song.id);
   publishDisplay({
     type: 'song',
     items: [],
+    activeSectionIndex,
     song: {
       id: song.id || makeId(),
       number: songNumberValue(song.number),
@@ -1875,16 +1954,13 @@ function handleSongSubmit(form) {
   const editingId = state.songModal?.id || null;
   let number = requestedNumber || nextSongNumber(editingId);
   const numberUsed = state.songs.some(song => song.id !== editingId && songNumberValue(song.number) === number);
-  const title = String(form.querySelector('input[name="title"]')?.value || '').trim();
   const sections = [...form.querySelectorAll('[data-song-part]')].map((part, index) => ({
     id: state.songModal?.sections?.[index]?.id || makeId(),
     label: String(part.querySelector('input[name="partLabel"]')?.value || '').trim() || `Part ${index + 1}`,
     lyrics: String(part.querySelector('textarea[name="partLyrics"]')?.value || '').trim(),
   })).filter(section => section.lyrics);
-  if (!title) {
-    showToast('Add song name');
-    return;
-  }
+  const typedTitle = String(form.querySelector('input[name="title"]')?.value || '').trim();
+  const title = typedTitle || songAutoTitle(sections);
   if (!sections.length) {
     showToast('Add at least one lyrics part');
     return;
@@ -1923,7 +1999,6 @@ function songCardHtml(song) {
   const number = songNumberValue(song.number);
   const expanded = state.expandedSongs.has(song.id);
   const favorite = Boolean(song.favorite);
-  const preview = songLyricsPreview(song, 68) || 'No lyrics yet';
   const partRows = sections.map(section => `
     <button class="song-part-row" type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}" title="Show ${escapeAttr(section.label)} on screen 2">
       <div><strong>${escapeHtml(section.label)}</strong><span>${escapeHtml(section.lyrics)}</span></div>
@@ -1933,15 +2008,14 @@ function songCardHtml(song) {
       <div class="song-card-head">
         <div class="song-title-block">
           <span class="song-number-badge">${number ? `#${number}` : '#—'}</span>
-          <div class="song-title-copy"><h3>${escapeHtml(song.title || 'Song')}</h3><p>${sections.length} lyric part${sections.length === 1 ? '' : 's'}</p></div>
-        </div>
-        <div class="song-head-actions">
-          <button class="song-favorite-button ${favorite ? 'active' : ''}" type="button" data-song-favorite="${escapeAttr(song.id)}" aria-pressed="${favorite ? 'true' : 'false'}" aria-label="${favorite ? 'Remove favorite' : 'Mark favorite'}">${favorite ? '★' : '☆'}</button>
-          <button class="song-show-button song-show-icon" type="button" data-song-show="${escapeAttr(song.id)}" aria-label="Show song on screen 2">▶</button>
-          <button class="song-dropdown-toggle" type="button" data-song-toggle="${escapeAttr(song.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${expanded ? 'Close lyrics' : 'Open lyrics'}"><b>${expanded ? '▴' : '▾'}</b></button>
+          <div class="song-title-copy"><h3>${escapeHtml(song.title || 'Song')}</h3></div>
         </div>
       </div>
-      <p class="song-lyric-snippet">${escapeHtml(preview)}</p>
+      <div class="song-action-strip" aria-label="Song actions">
+        <button class="song-favorite-button ${favorite ? 'active' : ''}" type="button" data-song-favorite="${escapeAttr(song.id)}" aria-pressed="${favorite ? 'true' : 'false'}" aria-label="${favorite ? 'Remove favorite' : 'Mark favorite'}">${favorite ? '★' : '☆'}</button>
+        <button class="song-show-button song-show-icon" type="button" data-song-show="${escapeAttr(song.id)}" aria-label="Show song on screen 2">▶</button>
+        <button class="song-dropdown-toggle" type="button" data-song-toggle="${escapeAttr(song.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${expanded ? 'Close lyrics' : 'Open lyrics'}"><b>${expanded ? '▴' : '▾'}</b></button>
+      </div>
       <div class="song-lyrics-dropdown ${expanded ? 'open' : ''}"><div class="song-lyrics-dropdown-inner">
         ${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}
         <div class="song-dropdown-footer">
@@ -2066,7 +2140,7 @@ function songImportModalHtml() {
 }
 function renderSongs() {
   document.title = 'Songs | verseVIEW';
-  const previousModalScroll = state.songModal?.open ? (document.querySelector('.modal-backdrop .shortcut-modal')?.scrollTop || 0) : 0;
+  const previousModalScroll = state.songModal ? (document.querySelector('.modal-backdrop .shortcut-modal')?.scrollTop || 0) : 0;
   app.innerHTML = pageShell(`
     <div class="crumb-row"><nav class="crumbs"><a href="#/">Home</a><span>›</span><span>Songs</span></nav></div>
     <div class="songs-layout upgraded-songs-layout">
@@ -2545,8 +2619,8 @@ function queueChurchPublish() {
 }
 function accentColors() {
   return [
-    { id: 'purple', name: 'Purple', color: '#7c3aed' },
-    { id: 'blue', name: 'Blue', color: '#0a84ff' },
+    { id: 'electric', name: 'Electric blue', color: '#0077ff' },
+    { id: 'blue', name: 'Sky blue', color: '#0a84ff' },
     { id: 'teal', name: 'Teal', color: '#30b0c7' },
     { id: 'pink', name: 'Pink', color: '#ff2d92' },
     { id: 'orange', name: 'Orange', color: '#ff9f0a' },
@@ -3456,6 +3530,12 @@ function bindEvents() {
       renderHome();
       return;
     }
+    const shortcutRead = event.target.closest('[data-shortcut-read]');
+    if (shortcutRead) {
+      const ref = parseRefKey(shortcutRead.dataset.shortcutRead);
+      if (ref) location.hash = verseHref(ref.book, ref.chapter, ref.verse).slice(1);
+      return;
+    }
     const shortcutVerse = event.target.closest('[data-shortcut-verse]');
     if (shortcutVerse) {
       const ref = parseRefKey(shortcutVerse.dataset.ref);
@@ -3731,6 +3811,8 @@ function bindEvents() {
       navigator.clipboard?.writeText(displayLink()).then(() => showToast('Display link copied'));
     } else if (type === 'display-prev') stepDisplayVerse(-1);
     else if (type === 'display-next') stepDisplayVerse(1);
+    else if (type === 'display-song-prev') stepDisplaySong(-1);
+    else if (type === 'display-song-next') stepDisplaySong(1);
     else if (type === 'open-display') {
       openDisplayWindow();
       state.menuOpen = false;
@@ -3816,12 +3898,12 @@ function bindEvents() {
       state.songModal = null;
       renderSongs();
     } else if (type === 'song-add-part') {
-      captureSongModal();
+      pushSongUndo();
       const count = (state.songModal?.sections || []).length;
       state.songModal.sections.push({ id: makeId(), label: count ? `Verse ${count}` : 'Chorus', lyrics: '' });
       renderSongs();
     } else if (type === 'song-quick-part') {
-      captureSongModal();
+      pushSongUndo();
       let label = action.dataset.partLabel || 'Verse';
       if (label === 'Verse') {
         const verseCount = (state.songModal.sections || []).filter(section => /^verse\b/i.test(section.label || '')).length;
@@ -3852,13 +3934,38 @@ function bindEvents() {
         renderSongs();
       }
     } else if (type === 'song-remove-part') {
-      captureSongModal();
+      pushSongUndo();
       const part = action.closest('[data-song-part]');
       const parts = [...document.querySelectorAll('[data-song-part]')];
       const index = parts.indexOf(part);
       if (index >= 0) state.songModal.sections.splice(index, 1);
       if (!state.songModal.sections.length) state.songModal.sections.push({ id: makeId(), label: 'Chorus', lyrics: '' });
       renderSongs();
+    } else if (type === 'song-undo') {
+      const undoStack = Array.isArray(state.songModal?.undoStack) ? state.songModal.undoStack : [];
+      const previous = undoStack.pop();
+      if (!previous) {
+        showToast('Nothing to undo');
+        return;
+      }
+      state.songModal = { ...state.songModal, ...previous, sections: (previous.sections || []).map(section => ({ ...section })), undoStack };
+      renderSongs();
+      showToast('Song edit undone');
+    } else if (type === 'song-part-type') {
+      const part = action.closest('[data-song-part]');
+      const parts = [...document.querySelectorAll('[data-song-part]')];
+      const index = parts.indexOf(part);
+      if (!state.songModal || index < 0) return;
+      pushSongUndo();
+      let label = action.dataset.partType || 'Verse';
+      if (label === 'Verse') {
+        const verseCount = (state.songModal.sections || []).filter((section, sectionIndex) => sectionIndex !== index && /^verse\b/i.test(section.label || '')).length;
+        label = `Verse ${verseCount + 1}`;
+      }
+      if (!state.songModal.sections[index]) state.songModal.sections[index] = { id: makeId(), label, lyrics: '' };
+      state.songModal.sections[index].label = label;
+      renderSongs();
+      showToast(`Marked as ${label}`);
     }
     else if (type === 'note-close') {
       state.noteModal = null;
@@ -3991,6 +4098,21 @@ function bindEvents() {
       return;
     }
     captureSongCaret(event.target);
+    if (event.target.matches('[data-song-form] input[name="title"]') && state.songModal) {
+      state.songModal.title = event.target.value;
+      const generated = songAutoTitle(state.songModal.sections || []);
+      state.songModal.autoTitle = !event.target.value.trim() || normalizeSpaces(event.target.value) === generated;
+      return;
+    }
+    if (event.target.matches('[data-song-form] textarea[name="partLyrics"]') && state.songModal) {
+      captureSongModal();
+      if (state.songModal.autoTitle !== false) {
+        const generated = songAutoTitle(state.songModal.sections || []);
+        const titleInput = document.querySelector('[data-song-form] input[name="title"]');
+        if (titleInput) titleInput.value = generated;
+        state.songModal.title = generated;
+      }
+    }
     if (event.target.matches('[data-song-search]')) {
       state.songSearch = event.target.value;
       const results = document.querySelector('[data-song-results]');
