@@ -547,7 +547,7 @@ function normalizeChurchSettings(value = state.church) {
     logo: String(value?.logo || ''),
     theme: themes.includes(value?.theme) ? value.theme : 'classic',
     appTheme: value?.appTheme === 'dark' ? 'dark' : 'navy',
-    accent: accents.includes(value?.accent) ? value.accent : 'electric',
+    accent: 'electric',
   };
 }
 function applyAppTheme() {
@@ -1478,30 +1478,28 @@ function shortcutsSectionHtml() {
     const refs = normalizeRefs(shortcut.refs || []);
     const expanded = state.expandedShortcuts.has(shortcut.id);
     const verseButtons = refs.map(ref => `
-      <div class="shortcut-verse-row">
-        <button class="shortcut-verse-box" type="button" data-shortcut-verse="${escapeAttr(shortcut.id)}" data-ref="${escapeAttr(refKey(ref))}" title="Project ${escapeAttr(formatRef(ref))}">
-          ${shortcutReferenceMarkup(ref)}
-        </button>
-        <button class="shortcut-read-button" type="button" data-shortcut-read="${escapeAttr(refKey(ref))}" title="Read ${escapeAttr(formatRef(ref))}">Read</button>
-      </div>`).join('');
+      <button class="shortcut-verse-box" type="button" data-shortcut-verse="${escapeAttr(shortcut.id)}" data-ref="${escapeAttr(refKey(ref))}" title="Project ${escapeAttr(formatRef(ref))}">
+        ${shortcutReferenceMarkup(ref)}
+      </button>`).join('');
     return `
     <article class="shortcut-card collapsible-card ${expanded ? 'expanded' : ''}">
       <div class="shortcut-card-head collapsible-card-head">
         <button class="collapse-toggle shortcut-collapse-toggle" type="button" data-shortcut-toggle="${escapeAttr(shortcut.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
-          <span class="collapse-arrow" aria-hidden="true">${expanded ? '▴' : '▾'}</span>
           <span class="shortcut-main" title="${escapeAttr(shortcut.label || shortcutReferenceText(shortcut))}">
             <strong>${escapeHtml(shortcut.label || shortcutReferenceText(shortcut))}</strong>
             <span>${refs.length} verse${refs.length === 1 ? '' : 's'}</span>
           </span>
+          <span class="collapse-arrow" aria-hidden="true">${expanded ? '▴' : '▾'}</span>
         </button>
-        <div class="shortcut-actions">
-          <button type="button" data-shortcut-edit="${escapeAttr(shortcut.id)}" aria-label="Edit ${escapeAttr(shortcut.label || 'shortcut')}">Edit</button>
-          <button type="button" data-shortcut-delete="${escapeAttr(shortcut.id)}" aria-label="Delete ${escapeAttr(shortcut.label || 'shortcut')}">Delete</button>
-        </div>
+        <button class="shortcut-head-show" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}">Show</button>
       </div>
       <div class="collapsible-card-body shortcut-collapsible-body">
         <div class="shortcut-verse-list">${verseButtons}</div>
         ${refs.length > 1 ? `<button class="shortcut-show-all" type="button" data-shortcut-open="${escapeAttr(shortcut.id)}">Show all verses</button>` : ''}
+        <div class="shortcut-expanded-actions">
+          <button type="button" data-shortcut-edit="${escapeAttr(shortcut.id)}" aria-label="Edit ${escapeAttr(shortcut.label || 'shortcut')}">Edit</button>
+          <button class="shortcut-delete-action" type="button" data-shortcut-delete="${escapeAttr(shortcut.id)}" aria-label="Delete ${escapeAttr(shortcut.label || 'shortcut')}">Delete</button>
+        </div>
       </div>
     </article>`;
   }).join('');
@@ -1915,7 +1913,10 @@ function songPartEditorHtml(section, index) {
         <label class="field-label">Part name
           <input name="partLabel" value="${escapeAttr(section.label || `Part ${index + 1}`)}" placeholder="Chorus, Verse 1, Bridge" autocomplete="off">
         </label>
-        <button class="song-remove-part" type="button" data-action="song-remove-part" aria-label="Remove lyrics part">×</button>
+        <div class="song-part-head-actions">
+          <button class="song-editor-show-part" type="button" data-action="song-editor-show-part" data-section-id="${escapeAttr(section.id || '')}" title="Show this part on screen 2" aria-label="Show this part on screen 2">▶ Show</button>
+          <button class="song-remove-part" type="button" data-action="song-remove-part" aria-label="Remove lyrics part">×</button>
+        </div>
       </div>
       <div class="song-part-type-row" aria-label="Mark lyrics part">
         <span>Mark as</span>
@@ -1927,6 +1928,29 @@ function songPartEditorHtml(section, index) {
         <textarea name="partLyrics" rows="5" placeholder="Type this song part lyrics">${escapeHtml(section.lyrics || '')}</textarea>
       </label>
     </div>`;
+}
+function sendSongEditorPartToDisplay(sectionId) {
+  if (!state.songModal) return;
+  captureSongModal();
+  const sections = normalizeSongSections(state.songModal.sections);
+  const sectionIndex = sections.findIndex(section => section.id === sectionId);
+  const section = sectionIndex >= 0 ? sections[sectionIndex] : null;
+  if (!section || !String(section.lyrics || '').trim()) {
+    showToast('Add lyrics before showing this part');
+    return;
+  }
+  publishDisplay({
+    type: 'song',
+    items: [],
+    activeSectionIndex: sectionIndex,
+    song: {
+      id: state.songModal.id || 'song-editor-preview',
+      number: songNumberValue(state.songModal.number),
+      title: String(state.songModal.title || songAutoTitle(sections) || 'Song').trim() || 'Song',
+      sections,
+    },
+  });
+  showToast(`${section.label || `Part ${sectionIndex + 1}`} sent to screen 2`);
 }
 function sendSongToDisplay(song, sectionId = null) {
   const sections = normalizeSongSections(song?.sections);
@@ -2002,20 +2026,19 @@ function songCardHtml(song) {
   const favorite = Boolean(song.favorite);
   const partRows = sections.map(section => `
     <button class="song-part-row" type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}" title="Show ${escapeAttr(section.label)} on screen 2">
-      <div><strong>${escapeHtml(section.label)}</strong><span>${escapeHtml(section.lyrics)}</span></div>
+      <span class="song-part-label">${escapeHtml(section.label)}</span>
+      <span class="song-part-copy">${escapeHtml(section.lyrics)}</span>
     </button>`).join('');
   return `
     <article class="song-card ${language}-song-card ${expanded ? 'expanded' : ''} ${favorite ? 'favorite' : ''}" data-song-card="${escapeAttr(song.id)}">
-      <div class="song-card-head">
-        <div class="song-title-block">
-          <span class="song-number-badge">${number ? `#${number}` : '#—'}</span>
-          <div class="song-title-copy"><h3>${escapeHtml(song.title || 'Song')}</h3></div>
-        </div>
-      </div>
+      <button class="song-title-toggle" type="button" data-song-toggle="${escapeAttr(song.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${expanded ? 'Close' : 'Open'} ${escapeAttr(song.title || 'song')} lyrics">
+        <span class="song-number-badge">${number ? `#${number}` : '#—'}</span>
+        <span class="song-title-copy"><strong class="song-name">${escapeHtml(song.title || 'Song')}</strong><small>${sections.length} part${sections.length === 1 ? '' : 's'}</small></span>
+        <span class="song-dropdown-chevron" aria-hidden="true">${expanded ? '▴' : '▾'}</span>
+      </button>
       <div class="song-action-strip" aria-label="Song actions">
-        <button class="song-favorite-button ${favorite ? 'active' : ''}" type="button" data-song-favorite="${escapeAttr(song.id)}" aria-pressed="${favorite ? 'true' : 'false'}" aria-label="${favorite ? 'Remove favorite' : 'Mark favorite'}">${favorite ? '★' : '☆'}</button>
-        <button class="song-show-button song-show-icon" type="button" data-song-show="${escapeAttr(song.id)}" aria-label="Show song on screen 2">▶</button>
-        <button class="song-dropdown-toggle" type="button" data-song-toggle="${escapeAttr(song.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${expanded ? 'Close lyrics' : 'Open lyrics'}"><b>${expanded ? '▴' : '▾'}</b></button>
+        <button class="song-favorite-button ${favorite ? 'active' : ''}" type="button" data-song-favorite="${escapeAttr(song.id)}" aria-pressed="${favorite ? 'true' : 'false'}" aria-label="${favorite ? 'Remove favorite' : 'Mark favorite'}">${favorite ? '★ Favorite' : '☆ Favorite'}</button>
+        <button class="song-show-button song-show-icon" type="button" data-song-show="${escapeAttr(song.id)}" aria-label="Show song on screen 2">▶ Show</button>
       </div>
       <div class="song-lyrics-dropdown ${expanded ? 'open' : ''}"><div class="song-lyrics-dropdown-inner">
         ${partRows || '<div class="empty-state small-empty">No lyrics parts yet.</div>'}
@@ -2628,6 +2651,12 @@ function accentColors() {
     { id: 'green', name: 'Green', color: '#30d158' },
   ];
 }
+function appThemeOptions() {
+  return [
+    { id: 'navy', name: 'Electric Navy', description: 'Dark electric blue app', colors: ['#030816', '#004bb3', '#eaf4ff'] },
+    { id: 'dark', name: 'Dark Mode', description: 'Black, white, and gray', colors: ['#000000', '#e5e7eb', '#4b5563'] },
+  ];
+}
 function projectionThemes() {
   return [
     { id: 'classic', name: 'Classic', description: 'White and black', colors: ['#ffffff', '#111111', '#e5e5e5'] },
@@ -2692,11 +2721,11 @@ async function renderSettings() {
           </div>
         </section>
         <section class="theme-picker-card app-theme-card">
-          <div class="settings-subhead"><h3>App theme</h3><p>Change colors and dark mode.</p></div>
-          <button class="pill-control settings-dark-toggle" type="button" data-action="app-dark-toggle" aria-pressed="${normalizeChurchSettings().appTheme === 'dark' ? 'true' : 'false'}">${normalizeChurchSettings().appTheme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}</button>
-          <div class="accent-color-grid" aria-label="App colors">${accentColors().map(accent => `
-            <button type="button" class="accent-color-choice ${normalizeChurchSettings().accent === accent.id ? 'active' : ''}" data-accent-choice="${accent.id}" aria-label="${escapeAttr(accent.name)} theme color">
-              <span style="background:${escapeAttr(accent.color)}"></span><strong>${accent.name}</strong>
+          <div class="settings-subhead"><h3>App theme</h3><p>Choose the operator app design.</p></div>
+          <div class="theme-choice-grid app-theme-choice-grid" aria-label="App themes">${appThemeOptions().map(theme => `
+            <button type="button" class="theme-choice app-theme-choice ${normalizeChurchSettings().appTheme === theme.id ? 'active' : ''}" data-app-theme-choice="${theme.id}">
+              <span class="theme-swatch" style="background:linear-gradient(135deg,${theme.colors[0]} 0 48%,${theme.colors[1]} 48% 68%,${theme.colors[2]} 68%)"></span>
+              <strong>${theme.name}</strong><small>${theme.description}</small>
             </button>`).join('')}</div>
         </section>
         <section class="theme-picker-card screen-theme-card">
@@ -3967,6 +3996,9 @@ function bindEvents() {
       state.songModal.sections[index].label = label;
       renderSongs();
       showToast(`Marked as ${label}`);
+    }
+    else if (type === 'song-editor-show-part') {
+      sendSongEditorPartToDisplay(action.dataset.sectionId || '');
     }
     else if (type === 'note-close') {
       state.noteModal = null;
