@@ -19,6 +19,8 @@ const state = {
   notes: loadStored('bible-notes', []),
   songModal: null,
   songs: loadStored('bible-songs', []),
+  bundledSongs: [],
+  bundledSongMap: new Map(),
   songSearch: '',
   songDigitSearch: [],
   songFavoritesOnly: false,
@@ -205,6 +207,7 @@ async function firebaseSetSection(kind, value, updatedAt) {
   try {
     let cleanValue = value;
     if (kind === 'photos') cleanValue = await prepareFirebasePhotos(value);
+    if (kind === 'songs') cleanValue = songsForSync(value);
     if (kind === 'display' && value?.type === 'photos') {
       cleanValue = { ...value, photos: await prepareFirebasePhotos(value.photos || []) };
     }
@@ -488,18 +491,58 @@ function publishRecents() {
   }, 'recents');
   firebaseSetSection('recents', state.recents, libraryUpdatedAt('bible-recent-verses'));
 }
+function songSharedRecord(song) {
+  if (song?.bundled && !song?.userModified && Array.isArray(song?.sections)) {
+    const { sections, ...meta } = song;
+    return { ...meta, bundledOnly: true };
+  }
+  return song;
+}
+function songsForSync(items) {
+  return (Array.isArray(items) ? items : []).map(songSharedRecord);
+}
+function hasSongCustomizations() {
+  return state.songs.some(song => !song?.bundled || song?.favorite || song?.userModified);
+}
+function hydrateSongRecord(song) {
+  if (!song?.bundledOnly) return song;
+  const base = state.bundledSongMap.get(song.id);
+  if (!base) return song;
+  const { bundledOnly, sections, ...meta } = song;
+  return { ...base, ...meta, sections: base.sections, bundled: true };
+}
 function saveSongsLocal(items, updatedAt = Date.now()) {
-  state.songs = ensureUniqueSongNumbers(items);
-  saveStored('bible-songs', state.songs);
+  state.songs = ensureUniqueSongNumbers((Array.isArray(items) ? items : []).map(hydrateSongRecord));
+  saveStored('bible-songs', songsForSync(state.songs));
   localStorage.setItem('bible-songs-updated-at', String(updatedAt));
 }
 function publishSongs() {
   publishSharedMessage(SHARED_SONGS_TOPIC, {
-    items: state.songs,
+    items: songsForSync(state.songs),
     updatedAt: libraryUpdatedAt('bible-songs'),
     sourceId: state.sharedClientId,
   }, 'songs');
-  firebaseSetSection('songs', state.songs, libraryUpdatedAt('bible-songs'));
+  firebaseSetSection('songs', songsForSync(state.songs), libraryUpdatedAt('bible-songs'));
+}
+async function loadBundledSongLibrary() {
+  try {
+    const data = await fetchJson('data/songs.json?v=20261229-3');
+    const bundled = (Array.isArray(data.songs) ? data.songs : []).map(song => ({
+      ...song,
+      bundled: true,
+      sections: normalizeSongSections(song.sections),
+    })).filter(song => song.sections.length);
+    state.bundledSongs = bundled;
+    state.bundledSongMap = new Map(bundled.map(song => [song.id, song]));
+    const storedHydrated = state.songs.map(hydrateSongRecord);
+    const storedById = new Map(storedHydrated.map(song => [song.id, song]));
+    const mergedBundled = bundled.map(song => storedById.get(song.id) || song);
+    const customSongs = storedHydrated.filter(song => !state.bundledSongMap.has(song.id));
+    state.songs = ensureUniqueSongNumbers([...mergedBundled, ...customSongs]);
+    saveStored('bible-songs', songsForSync(state.songs));
+  } catch (error) {
+    console.warn('Bundled song library could not be loaded', error);
+  }
 }
 function savePhotosLocal(items, updatedAt = Date.now()) {
   state.photos = items;
@@ -673,7 +716,7 @@ function receiveSharedSyncRequest(message) {
     if (state.shortcuts.length) publishSharedMessage(SHARED_SHORTCUTS_TOPIC, { items: state.shortcuts, updatedAt: libraryUpdatedAt('bible-shortcuts'), sourceId }, `sync-shortcuts-${message.requestId}`, { retain: false });
     if (state.notes.length) publishSharedMessage(SHARED_NOTES_TOPIC, { items: state.notes, updatedAt: libraryUpdatedAt('bible-notes'), sourceId }, `sync-notes-${message.requestId}`, { retain: false });
     if (state.recents.length) publishSharedMessage(SHARED_RECENTS_TOPIC, { items: state.recents, updatedAt: libraryUpdatedAt('bible-recent-verses'), sourceId }, `sync-recents-${message.requestId}`, { retain: false });
-    if (state.songs.length) publishSharedMessage(SHARED_SONGS_TOPIC, { items: state.songs, updatedAt: libraryUpdatedAt('bible-songs'), sourceId }, `sync-songs-${message.requestId}`, { retain: false });
+    if (state.songs.length && hasSongCustomizations()) publishSharedMessage(SHARED_SONGS_TOPIC, { items: songsForSync(state.songs), updatedAt: libraryUpdatedAt('bible-songs'), sourceId }, `sync-songs-${message.requestId}`, { retain: false });
     if (state.photos.length) publishSharedMessage(SHARED_PHOTOS_TOPIC, { items: state.photos.map(photoSyncMetadata), updatedAt: libraryUpdatedAt('bible-photos'), sourceId }, `sync-photos-${message.requestId}`, { retain: false });
     const church = normalizeChurchSettings();
     if (church.churchName || church.logo || church.theme !== 'classic' || church.appTheme !== 'navy') {
@@ -722,7 +765,7 @@ function seedSharedLibraries() {
     if (!state.receivedSharedLibraries.shortcuts && state.shortcuts.length) publishShortcuts();
     if (!state.receivedSharedLibraries.notes && state.notes.length) publishNotes();
     if (!state.receivedSharedLibraries.recents && state.recents.length) publishRecents();
-    if (!state.receivedSharedLibraries.songs && state.songs.length) publishSongs();
+    if (!state.receivedSharedLibraries.songs && state.songs.length && hasSongCustomizations()) publishSongs();
     if (!state.receivedSharedLibraries.photos && state.photos.length) publishPhotos();
     const church = normalizeChurchSettings();
     if (!state.receivedChurchSettings && (church.churchName || church.logo || church.theme !== 'classic' || church.appTheme !== 'navy')) publishChurchSettings();
@@ -1786,7 +1829,7 @@ function songCategory(song) {
   return String(song?.category || 'General').trim() || 'General';
 }
 function songSearchText(song) {
-  return `${songNumberValue(song.number) || ''} ${song.title || ''} ${(song.sections || []).map(section => `${section.label || ''} ${section.lyrics || ''}`).join(' ')}`.toLocaleLowerCase();
+  return `${songNumberValue(song.number) || ''} ${song.title || ''} ${song.transliteration || ''} ${(song.sections || []).map(section => `${section.label || ''} ${section.lyrics || ''}`).join(' ')}`.toLocaleLowerCase();
 }
 function songDigitCount() {
   return Math.max(1, ...state.songs.map(song => String(songNumberValue(song.number) || '').length));
@@ -1998,11 +2041,14 @@ function handleSongSubmit(form) {
     showToast(`Song number ${number} is already used — new number ${suggested} added`);
     return;
   }
+  const existingSong = editingId ? state.songs.find(item => item.id === editingId) : null;
   const song = {
+    ...(existingSong || {}),
     id: editingId || makeId(),
     number,
     title,
     sections,
+    userModified: existingSong?.bundled ? true : existingSong?.userModified,
     updatedAt: Date.now(),
   };
   if (state.songModal?.id) {
@@ -2024,11 +2070,11 @@ function songCardHtml(song) {
   const number = songNumberValue(song.number);
   const expanded = state.expandedSongs.has(song.id);
   const favorite = Boolean(song.favorite);
-  const partRows = sections.map(section => `
+  const partRows = expanded ? sections.map(section => `
     <button class="song-part-row" type="button" data-song-part-show="${escapeAttr(song.id)}/${escapeAttr(section.id)}" title="Show ${escapeAttr(section.label)} on screen 2">
       <span class="song-part-label">${escapeHtml(section.label)}</span>
       <span class="song-part-copy">${escapeHtml(section.lyrics)}</span>
-    </button>`).join('');
+    </button>`).join('') : '';
   return `
     <article class="song-card ${language}-song-card ${expanded ? 'expanded' : ''} ${favorite ? 'favorite' : ''}" data-song-card="${escapeAttr(song.id)}">
       <button class="song-title-toggle" type="button" data-song-toggle="${escapeAttr(song.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${expanded ? 'Close' : 'Open'} ${escapeAttr(song.title || 'song')} lyrics">
@@ -4271,6 +4317,7 @@ async function init() {
   initFirebaseBackend();
   try {
     await loadBooks();
+    await loadBundledSongLibrary();
     await route();
     setTimeout(() => loadBook(normalizePicker().book).catch(() => {}), 250);
     warmupBooksInBackground();
